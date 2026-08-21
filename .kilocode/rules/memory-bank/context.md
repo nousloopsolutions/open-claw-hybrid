@@ -22,6 +22,11 @@ The repo contains a Next.js 16 starter template plus a standalone Electron deskt
   - WinUI controls: segmented autonomy control, toggle switch, combo boxes, accent buttons, Fluent cards/toasts
   - electron-builder NSIS x64 config (`npm run dist`); build verified end-to-end in sandbox (wine + wine32 installed) producing valid `HermesClaw-Setup-0.1.0-x64.exe` (~83MB)
   - Installer binary NOT in git (remote rejects packs >850KB); rebuild locally with `npm run dist` on Windows
+- [x] **GUI verification in real Electron under Xvfb** (2026-08-21, commit e411601):
+  - Wine cannot run Electron 34 (Win7-level API coverage) — installer itself verified OK under Wine (silent install + uninstaller)
+  - Real Electron boot on virtual display found & fixed 3 bugs: sandboxed preload couldn't require shared module (inlined channel constants), CSS display:flex overrode [hidden] (added global rule), `const hermes` collided with contextBridge global (renamed to `hc`)
+  - End-to-end UI test passed: message → IPC → agent runner → Ollama provider → fake backend → reply + thinking block rendered; session title/persistence verified
+  - fake-ollama.js kept as a permanent local backend for testing without a real model server
 
 ## Current Structure
 
