@@ -52,6 +52,23 @@ bunx electron .    # fetches the electron binary on demand
 
 If `bun install` did not download the Electron binary, add `"trustedDependencies": ["electron"]` to package.json and reinstall, or just use `npx electron .`.
 
+## Windows x64 installer
+
+A ready-made installer is committed at `hermesclaw/artifacts/HermesClaw-Setup-0.1.0-x64.exe` (NSIS, 64-bit). It installs per-user with desktop + Start Menu shortcuts and lets you pick the install directory.
+
+To rebuild the installer yourself:
+
+```bash
+cd hermesclaw
+npm install
+npm run dist       # produces release/HermesClaw-Setup-<version>-x64.exe
+```
+
+Notes:
+- Building on **Windows** works out of the box.
+- Building on Linux requires Wine (`sudo apt install wine wine32 wine64`) because electron-builder stamps the exe icon/version resources through rcedit.
+- The UI is a custom frameless window styled after Windows 11 Fluent (WinUI): title bar with min/max/close, Segoe UI Variable, mica-style layers, segmented autonomy control, toggle switch, acrylic-ish panels.
+
 ## Usage
 
 1. Pick backend (Ollama or OpenAI-compat) and hit ⟳ to load models; select one.
