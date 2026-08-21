@@ -1,0 +1,97 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'" />
+  <title>HermesClaw</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="brand"><span class="logo">⌘</span><div><b>HERMES<span class="x">×</span>CLAW</b><small>autonomous desktop agent</small></div></div>
+      <button id="btn-new" class="btn primary block">+ New Session</button>
+      <button id="btn-settings" class="btn ghost block">⚙ Settings</button>
+      <div class="side-label">Sessions</div>
+      <div id="session-list"></div>
+    </aside>
+
+    <main id="main">
+      <header id="topbar">
+        <div class="ctl">
+          <label>Backend</label>
+          <select id="sel-provider">
+            <option value="ollama">Ollama</option>
+            <option value="openai">Atomic Chat / OpenAI-compat</option>
+          </select>
+        </div>
+        <div class="ctl grow">
+          <label>Model</label>
+          <div class="row">
+            <select id="sel-model"></select>
+            <button id="btn-refresh-models" class="btn ghost sm" title="Reload model list">⟳</button>
+          </div>
+        </div>
+        <div class="ctl">
+          <label>Autonomy</label>
+          <select id="sel-autonomy">
+            <option value="confirm">Confirm actions</option>
+            <option value="auto">Full auto</option>
+            <option value="readonly">Read-only</option>
+          </select>
+        </div>
+        <div class="ctl check">
+          <label>Thinking</label>
+          <input type="checkbox" id="chk-thinking" />
+        </div>
+        <div id="status-pill" class="pill idle">idle</div>
+      </header>
+
+      <div id="chat"></div>
+
+      <footer id="composer">
+        <textarea id="input" rows="1" placeholder="Message or goal… (Enter to send, Shift+Enter for newline)"></textarea>
+        <button id="btn-send" class="btn primary">Send ▸</button>
+        <button id="btn-stop" class="btn danger" hidden>■ Stop</button>
+      </footer>
+    </main>
+
+    <aside id="rightbar">
+      <section>
+        <h3>Approvals <span id="approval-count" class="badge" hidden>0</span></h3>
+        <div id="approval-list" class="empty">none pending</div>
+      </section>
+      <section>
+        <h3>Last Screenshot</h3>
+        <img id="shot" alt="" hidden />
+        <div id="shot-empty" class="empty">no capture yet</div>
+      </section>
+      <section class="grow">
+        <h3>Activity</h3>
+        <div id="activity-log"></div>
+      </section>
+    </aside>
+  </div>
+
+  <div id="modal-backdrop" hidden>
+    <div id="modal">
+      <h2>Settings</h2>
+      <div class="grid2">
+        <label class="field"><span>Ollama URL</span><input id="f-ollama" type="text" /></label>
+        <label class="field"><span>OpenAI-compatible base URL</span><input id="f-openai" type="text" /></label>
+        <label class="field"><span>API key (optional)</span><input id="f-key" type="password" /></label>
+        <label class="field"><span>Model override</span><input id="f-model" type="text" placeholder="qwen3:32b, llama4, …" /></label>
+        <label class="field"><span>Temperature</span><input id="f-temp" type="number" min="0" max="2" step="0.05" /></label>
+        <label class="field"><span>Max steps per turn</span><input id="f-steps" type="number" min="1" max="100" /></label>
+      </div>
+      <p class="hint">Ollama default port is 11434. For Atomic Chat or LM Studio set the OpenAI-compatible base URL (e.g. http://127.0.0.1:8080/v1). Vision models are required for screenshots to be understood.</p>
+      <div class="modal-actions">
+        <button id="btn-cancel" class="btn ghost">Cancel</button>
+        <button id="btn-save" class="btn primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

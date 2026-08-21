@@ -8,7 +8,6 @@ type Part =
 interface OpenAIMessage {
   role: string;
   content: string | Part[];
-  images?: never;
   reasoning_content?: string;
   tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[];
   tool_call_id?: string;

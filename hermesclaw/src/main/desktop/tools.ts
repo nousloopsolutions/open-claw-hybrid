@@ -1,9 +1,9 @@
-import * as os from 'os';
-import { DangerLevel, ToolDefinition, ToolResult } from '../../shared/protocol';
+import * as path from 'path';
+import { ToolDefinition, ToolResult } from '../../shared/protocol';
 import { clipboardRead, clipboardWrite } from './clipboard';
 import { listDir, readFileExcerpt, searchFiles, writeFileFull } from './files';
 import { hotkey, mouseClick, mouseMove, pressKey, scroll, typeText } from './input';
-import { formatShell, isWindows, runCommand } from './shell';
+import { formatShell, runCommand } from './shell';
 import { captureScreenshot } from './screen';
 import { closeWindow, focusWindow, listWindows } from './windows';
 
@@ -388,8 +388,6 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
   }
 }
 
-export function defaultScreenshotDir(): string {
-  return isWindows()
-    ? os.tmpdir()
-    : os.tmpdir();
+export function screenshotDirFor(userDataDir: string): string {
+  return path.join(userDataDir, 'screenshots');
 }

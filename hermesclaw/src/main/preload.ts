@@ -1,0 +1,21 @@
+import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
+import { AgentEvent, Ch, HermesBridge, Settings } from '../shared/protocol';
+
+const bridge: HermesBridge = {
+  getSettings: () => ipcRenderer.invoke(Ch.SettingsGet),
+  saveSettings: (s: Settings) => ipcRenderer.invoke(Ch.SettingsSet, s),
+  listModels: () => ipcRenderer.invoke(Ch.ListModels),
+  newSession: () => ipcRenderer.invoke(Ch.SessionsNew),
+  listSessions: () => ipcRenderer.invoke(Ch.SessionsList),
+  loadSession: (id: string) => ipcRenderer.invoke(Ch.SessionsLoad, id),
+  sendChat: (sessionId: string, text: string) => ipcRenderer.invoke(Ch.ChatSend, sessionId, text),
+  stopAgent: (sessionId: string) => ipcRenderer.invoke(Ch.AgentStop, sessionId),
+  resolveApproval: (id: string, approved: boolean) => ipcRenderer.invoke(Ch.ApprovalResolve, id, approved),
+  onEvent: (cb: (ev: AgentEvent) => void) => {
+    const listener = (_e: IpcRendererEvent, ev: AgentEvent) => cb(ev);
+    ipcRenderer.on(Ch.Event, listener);
+    return () => ipcRenderer.removeListener(Ch.Event, listener);
+  },
+};
+
+contextBridge.exposeInMainWorld('hermes', bridge);

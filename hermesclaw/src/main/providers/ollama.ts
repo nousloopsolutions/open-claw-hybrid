@@ -81,7 +81,7 @@ export class OllamaProvider {
     if (!res.ok) throw new Error(`Ollama ${await errorText(res)}`);
 
     const data = (await res.json()) as { message?: OllamaMessage };
-    const msg = data.message ?? {};
+    const msg: OllamaMessage = data.message ?? { role: 'assistant', content: '' };
     const toolCalls: ToolCallRequest[] = (msg.tool_calls ?? []).map((tc, i) => ({
       id: `ollama_${Date.now()}_${i}`,
       name: tc.function?.name ?? '',

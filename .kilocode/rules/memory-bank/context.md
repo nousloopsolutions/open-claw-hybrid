@@ -1,87 +1,56 @@
-# Active Context: Next.js Starter Template
+# Active Context: Next.js Starter Template + HermesClaw Desktop Agent
 
 ## Current State
 
 **Template Status**: ✅ Ready for development
+**HermesClaw**: ✅ v0.1.0 implemented in `hermesclaw/` (Electron desktop agent)
 
-The template is a clean Next.js 16 starter with TypeScript and Tailwind CSS 4. It's ready for AI-assisted expansion to build any type of application.
+The repo contains a Next.js 16 starter template plus a standalone Electron desktop agent app (`hermesclaw/`) that is independent of the Next.js app (own package.json, own tsconfig, zero runtime deps).
 
 ## Recently Completed
 
 - [x] Base Next.js 16 setup with App Router
-- [x] TypeScript configuration with strict mode
-- [x] Tailwind CSS 4 integration
-- [x] ESLint configuration
-- [x] Memory bank documentation
-- [x] Recipe system for common features
+- [x] TypeScript configuration, Tailwind CSS 4, ESLint, memory bank
+- [x] **HermesClaw desktop agent** (2026-08-21):
+  - Electron main/preload/renderer architecture in `hermesclaw/src/`
+  - LLM providers: Ollama + OpenAI-compatible (Atomic Chat/LM Studio), runtime model switching, thinking passthrough
+  - Autonomous agent loop with 19 tools: shell, files, screenshot, mouse/keyboard (user32 SendInput/SendKeys on Windows, xdotool on Linux), window enum/focus/close, clipboard, wait, task_done
+  - Autonomy modes: confirm (approval cards) / full auto / read-only
+  - Session history persisted to userData; vanilla JS dark UI with approvals panel, activity log, screenshot pane
+  - Verified: `bun run typecheck` clean; provider smoke test, end-to-end agent loop test, approval-gate test all pass
 
 ## Current Structure
 
 | File/Directory | Purpose | Status |
 |----------------|---------|--------|
-| `src/app/page.tsx` | Home page | ✅ Ready |
-| `src/app/layout.tsx` | Root layout | ✅ Ready |
-| `src/app/globals.css` | Global styles | ✅ Ready |
+| `src/app/` | Next.js home page | ✅ Ready |
+| `hermesclaw/` | Electron desktop agent (Hermes × OpenClaw hybrid) | ✅ Working |
+| `hermesclaw/src/main/agent/runner.ts` | Autonomous loop + approval gating | ✅ Tested |
+| `hermesclaw/src/main/desktop/*` | Windows/Linux desktop control tools | ✅ Windows via PowerShell/user32 |
+| `hermesclaw/src/main/providers/*` | Ollama + OpenAI-compat adapters | ✅ Tested |
 | `.kilocode/` | AI context & recipes | ✅ Ready |
 
 ## Current Focus
 
-The template is ready. Next steps depend on user requirements:
+HermesClaw run instructions: `cd hermesclaw && npm install && npm run build && npx electron .` (Windows recommended for full desktop control; vision-capable model needed for screenshots).
 
-1. What type of application to build
-2. What features are needed
-3. Design/branding preferences
-
-## Quick Start Guide
-
-### To add a new page:
-
-Create a file at `src/app/[route]/page.tsx`:
-```tsx
-export default function NewPage() {
-  return <div>New page content</div>;
-}
-```
-
-### To add components:
-
-Create `src/components/` directory and add components:
-```tsx
-// src/components/ui/Button.tsx
-export function Button({ children }: { children: React.ReactNode }) {
-  return <button className="px-4 py-2 bg-blue-600 text-white rounded">{children}</button>;
-}
-```
-
-### To add a database:
-
-Follow `.kilocode/recipes/add-database.md`
-
-### To add API routes:
-
-Create `src/app/api/[route]/route.ts`:
-```tsx
-import { NextResponse } from "next/server";
-
-export async function GET() {
-  return NextResponse.json({ message: "Hello" });
-}
-```
+Possible next steps: OCR fallback for non-vision models, streaming output, scheduled/proactive goals, skill library.
 
 ## Available Recipes
 
-| Recipe | File | Use Case |
-|--------|------|----------|
-| Add Database | `.kilocode/recipes/add-database.md` | Data persistence with Drizzle + SQLite |
+| Recipe       | File                                | Use Case                                           |
+| ------------ | ----------------------------------- | -------------------------------------------------- |
+| Add Database | `.kilocode/recipes/add-database.md` | When user needs data persistence (users, posts, etc.) |
 
 ## Pending Improvements
 
 - [ ] Add more recipes (auth, email, etc.)
-- [ ] Add example components
-- [ ] Add testing setup recipe
+- [ ] Example components / testing setup recipe for the Next.js side
+- [ ] HermesClaw: packaging (electron-builder), multi-monitor support
 
 ## Session History
 
 | Date | Changes |
 |------|---------|
 | Initial | Template created with base setup |
+| 2026-08-21 | Added HermesClaw Electron desktop agent under `hermesclaw/` |
