@@ -27,7 +27,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(11434, '127.0.0.1', () => console.log('[fake-ollama] listening on 11434'));
-setTimeout(() => {
+if (false) setTimeout(() => {
   console.log(`[fake-ollama] total chat requests: ${chatCount}`);
   process.exit(0);
 }, 120000);
