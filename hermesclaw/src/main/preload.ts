@@ -11,6 +11,14 @@ const bridge: HermesBridge = {
   sendChat: (sessionId: string, text: string) => ipcRenderer.invoke(Ch.ChatSend, sessionId, text),
   stopAgent: (sessionId: string) => ipcRenderer.invoke(Ch.AgentStop, sessionId),
   resolveApproval: (id: string, approved: boolean) => ipcRenderer.invoke(Ch.ApprovalResolve, id, approved),
+  minimizeWindow: () => ipcRenderer.send(Ch.WinMinimize),
+  maximizeWindow: () => ipcRenderer.send(Ch.WinMaximize),
+  closeWindow: () => ipcRenderer.send(Ch.WinClose),
+  onMaximized: (cb: (maximized: boolean) => void) => {
+    const listener = (_e: IpcRendererEvent, maximized: boolean) => cb(maximized);
+    ipcRenderer.on(Ch.WinStateEvent, listener);
+    return () => ipcRenderer.removeListener(Ch.WinStateEvent, listener);
+  },
   onEvent: (cb: (ev: AgentEvent) => void) => {
     const listener = (_e: IpcRendererEvent, ev: AgentEvent) => cb(ev);
     ipcRenderer.on(Ch.Event, listener);

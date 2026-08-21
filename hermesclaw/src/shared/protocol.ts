@@ -104,6 +104,10 @@ export const Ch = {
   ChatSend: 'chat:send',
   AgentStop: 'agent:stop',
   ApprovalResolve: 'approvals:resolve',
+  WinMinimize: 'window:minimize',
+  WinMaximize: 'window:maximize',
+  WinClose: 'window:close',
+  WinStateEvent: 'window:state',
 } as const;
 
 export interface HermesBridge {
@@ -116,5 +120,9 @@ export interface HermesBridge {
   sendChat(sessionId: string, text: string): Promise<void>;
   stopAgent(sessionId: string): Promise<void>;
   resolveApproval(id: string, approved: boolean): Promise<void>;
+  minimizeWindow(): void;
+  maximizeWindow(): void;
+  closeWindow(): void;
+  onMaximized(cb: (maximized: boolean) => void): () => void;
   onEvent(cb: (ev: AgentEvent) => void): () => void;
 }

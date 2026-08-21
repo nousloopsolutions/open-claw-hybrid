@@ -83,24 +83,36 @@ function registerIpc(): void {
       }
     }
   });
+
+  ipcMain.on(Ch.WinMinimize, () => win?.minimize());
+  ipcMain.on(Ch.WinMaximize, () => {
+    if (win?.isMaximized()) win.unmaximize();
+    else win?.maximize();
+  });
+  ipcMain.on(Ch.WinClose, () => win?.close());
 }
 
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1500,
     height: 940,
-    minWidth: 1100,
-    minHeight: 700,
-    backgroundColor: '#0b0e14',
+    minWidth: 1080,
+    minHeight: 680,
+    backgroundColor: '#202020',
     title: 'HermesClaw',
-    autoHideMenuBar: true,
+    frame: false,
+    show: false,
+    icon: path.join(app.getAppPath(), 'build', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
+  win.once('ready-to-show', () => win?.show());
   void win.loadFile(path.join(app.getAppPath(), 'src/renderer/index.html'));
+  win.on('maximize', () => win?.webContents.send(Ch.WinStateEvent, true));
+  win.on('unmaximize', () => win?.webContents.send(Ch.WinStateEvent, false));
   win.on('closed', () => {
     win = null;
   });

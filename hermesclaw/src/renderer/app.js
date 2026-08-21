@@ -12,6 +12,7 @@ const $ = (id) => document.getElementById(id);
 const chat = $('chat');
 const input = $('input');
 const statusPill = $('status-pill');
+const statusText = $('status-text');
 
 function escapeHtml(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -31,9 +32,7 @@ function mdLite(text) {
         .replace(/`([^`\n]+)`/g, '<code>$1</code>')
         .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
         .replace(/^### (.*)$/gm, '<h3>$1</h3>');
-      if (parts.length > 1 && i === 0 && seg.trim() === '') {
-        seg = '';
-      }
+      if (parts.length > 1 && i === 0 && seg.trim() === '') seg = '';
       out += seg;
     }
   }
@@ -58,8 +57,8 @@ function logLine(html) {
 }
 
 function setStatus(status, detail) {
-  statusPill.className = 'pill ' + (status === 'idle' ? 'idle' : status);
-  statusPill.textContent = detail || status;
+  statusPill.className = 'status ' + (status === 'idle' ? 'idle' : status);
+  statusText.textContent = detail || (status === 'running' ? 'working…' : status);
   state.running = status === 'running';
   $('btn-send').hidden = state.running;
   $('btn-stop').hidden = !state.running;
@@ -69,7 +68,7 @@ function addReasoning(parent, reasoning) {
   if (!reasoning || !reasoning.trim()) return;
   const d = document.createElement('details');
   d.className = 'reasoning';
-  d.innerHTML = `<summary>thinking</summary><div>${escapeHtml(reasoning)}</div>`;
+  d.innerHTML = `<summary>Thinking</summary><div>${escapeHtml(reasoning)}</div>`;
   parent.appendChild(d);
 }
 
@@ -97,26 +96,28 @@ function addAssistantMsg(content, reasoning) {
 
 function makeToolCard(callId, name, danger) {
   const card = document.createElement('div');
-  card.className = 'toolcard ' + (danger === 'actuating' ? 'actuating' : '');
+  card.className = 'toolcard' + (danger === 'actuating' ? ' actuating' : '');
   card.innerHTML =
-    `<div class="tc-head"><span class="tc-name">⚒ ${escapeHtml(name)}</span>` +
+    `<div class="tc-head"><span class="tc-glyph">⚒</span><span class="tc-name">${escapeHtml(name)}</span>` +
     `<span class="chip ${danger === 'actuating' ? 'danger' : ''}">${danger}</span>` +
     `<span class="chip pending">running…</span><span class="tc-dur"></span></div>` +
-    `<div class="tc-body"><div class="tc-label">arguments</div><pre class="tc-args"></pre>` +
-    `<div class="tc-label">result</div><pre class="tc-out"></pre></div>`;
+    `<div class="tc-body"><div class="tc-label">Arguments</div><pre class="tc-args"></pre>` +
+    `<div class="tc-label">Result</div><pre class="tc-out"></pre></div>`;
   card.querySelector('.tc-head').addEventListener('click', () => card.classList.toggle('open'));
   card.querySelector('.tc-body').classList.add('open');
   chat.appendChild(card);
-  state.toolCards.set(callId, card);
+  state.toolCards.set(callId, { card, t0: Date.now() });
   chat.scrollTop = chat.scrollHeight;
-  return card;
+  return { card };
 }
 
 function fmtDuration(ms) {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
 }
 
-function fillToolCard(card, result, elapsed) {
+function fillToolCard(entry, result) {
+  const card = entry.card;
+  const elapsed = Date.now() - entry.t0;
   const chipEl = card.querySelector('.chip.pending');
   chipEl.textContent = result.ok ? 'ok' : 'error';
   chipEl.className = 'chip ' + (result.ok ? 'ok' : 'err');
@@ -133,14 +134,14 @@ function fillToolCard(card, result, elapsed) {
 
 function addStatusLine(status, detail) {
   if (status === 'running') {
-    setStatus('running', 'running…');
+    setStatus('running');
     logLine(`<span class="t-ok">▶</span> turn started`);
     return;
   }
   setStatus('idle', status === 'done' ? 'done' : status);
   const line = document.createElement('div');
   line.className = 'statusline ' + (status === 'error' ? 'error' : status === 'done' ? 'done' : '');
-  line.textContent = status === 'stopped' ? '■ stopped by user' : detail ? `${status}: ${detail}` : status;
+  line.textContent = status === 'stopped' ? 'Stopped by user' : detail ? `${status}: ${detail}` : status;
   chat.appendChild(line);
   chat.scrollTop = chat.scrollHeight;
   logLine(
@@ -149,6 +150,18 @@ function addStatusLine(status, detail) {
       : `<span class="t-ok">✔</span> ${escapeHtml(detail || status)}`
   );
   refreshSessions();
+}
+
+function updateBadge() {
+  const n = $('approval-list').querySelectorAll('.approval-card').length;
+  const badge = $('approval-count');
+  badge.hidden = n === 0;
+  badge.textContent = String(n);
+  const list = $('approval-list');
+  if (n === 0) {
+    list.textContent = 'Nothing pending';
+    list.classList.add('empty');
+  }
 }
 
 function addApprovalCard(approval) {
@@ -162,37 +175,25 @@ function addApprovalCard(approval) {
   card.innerHTML =
     `<div class="ac-tool">${escapeHtml(approval.tool)}</div>` +
     `<pre>${escapeHtml(approval.argsPreview || '{}')}</pre>` +
-    `<div class="approval-actions"><button class="btn primary btn-ok">Approve</button>` +
+    `<div class="approval-actions"><button class="btn accent btn-ok">Approve</button>` +
     `<button class="btn danger btn-no">Deny</button></div>`;
   card.querySelector('.btn-ok').addEventListener('click', async () => {
     await hermes.resolveApproval(approval.id, true);
-    removeApprovalCard(card);
+    card.remove();
+    updateBadge();
   });
   card.querySelector('.btn-no').addEventListener('click', async () => {
     await hermes.resolveApproval(approval.id, false);
-    removeApprovalCard(card);
+    card.remove();
+    updateBadge();
   });
-  card.dataset.id = approval.id;
   list.prepend(card);
   updateBadge();
   logLine(`<span class="t-warn">⏸</span> approval: ${escapeHtml(approval.tool)}`);
 }
 
-function removeApprovalCard(card) {
-  card.remove();
-  updateBadge();
-}
-
-function updateBadge() {
-  const n = $('approval-list').querySelectorAll('.approval-card').length;
-  const badge = $('approval-count');
-  badge.hidden = n === 0;
-  badge.textContent = String(n);
-  const list = $('approval-list');
-  if (n === 0) {
-    list.innerHTML = 'none pending';
-    list.classList.add('empty');
-  }
+async function saveSettingsQuiet(patch) {
+  state.settings = await hermes.saveSettings(patch);
 }
 
 async function refreshModels() {
@@ -200,37 +201,32 @@ async function refreshModels() {
   sel.innerHTML = '<option>loading…</option>';
   try {
     const models = await hermes.listModels();
-    state.models = models;
     sel.innerHTML = '';
     if (!models.length) {
-      sel.innerHTML = '<option value="">(none found — set in Settings)</option>';
+      sel.innerHTML = '<option value="">(none found — check Settings)</option>';
+      return;
+    }
+    for (const m of models) {
+      const o = document.createElement('option');
+      o.value = m;
+      o.textContent = m;
+      sel.appendChild(o);
+    }
+    if (state.settings.model && models.includes(state.settings.model)) {
+      sel.value = state.settings.model;
+    } else if (state.settings.model) {
+      const o = document.createElement('option');
+      o.value = state.settings.model;
+      o.textContent = `${state.settings.model} (saved)`;
+      sel.prepend(o);
+      sel.value = state.settings.model;
     } else {
-      for (const m of models) {
-        const o = document.createElement('option');
-        o.value = m;
-        o.textContent = m;
-        sel.appendChild(o);
-      }
-      if (state.settings.model && models.includes(state.settings.model)) {
-        sel.value = state.settings.model;
-      } else if (state.settings.model && !models.includes(state.settings.model)) {
-        const o = document.createElement('option');
-        o.value = state.settings.model;
-        o.textContent = `${state.settings.model} (saved)`;
-        sel.prepend(o);
-        sel.value = state.settings.model;
-      } else {
-        state.settings.model = sel.value;
-        void saveSettingsQuiet({ model: sel.value });
-      }
+      state.settings.model = sel.value;
+      void saveSettingsQuiet({ model: sel.value });
     }
   } catch (e) {
     sel.innerHTML = `<option value="">⚠ ${escapeHtml(String(e.message || e).slice(0, 60))}</option>`;
   }
-}
-
-async function saveSettingsQuiet(patch) {
-  state.settings = await hermes.saveSettings(patch);
 }
 
 async function refreshSessions() {
@@ -241,7 +237,7 @@ async function refreshSessions() {
     const item = document.createElement('div');
     item.className = 'session-item' + (s.id === state.activeSession ? ' active' : '');
     const d = new Date(s.updatedAt);
-    item.innerHTML = `${escapeHtml(s.title || 'New session')}<small>${s.messageCount} msgs · ${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>`;
+    item.innerHTML = `${escapeHtml(s.title || 'New session')}<small>${s.messageCount} messages · ${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>`;
     item.addEventListener('click', () => activateSession(s.id));
     list.appendChild(item);
   }
@@ -270,13 +266,14 @@ function renderHistory(messages) {
       addAssistantMsg(m.content, m.reasoning);
       if (m.toolCalls) {
         for (const tc of m.toolCalls) {
-          cardsByCallId.set(tc.id, makeToolCard(tc.id, tc.name, 'safe'));
-          cardsByCallId.get(tc.id).querySelector('.tc-args').textContent = JSON.stringify(tc.arguments ?? {}, null, 2);
+          const entry = makeToolCard(tc.id, tc.name, 'safe');
+          entry.card.querySelector('.tc-args').textContent = JSON.stringify(tc.arguments ?? {}, null, 2);
+          cardsByCallId.set(tc.id, entry);
         }
       }
     } else if (m.role === 'tool') {
-      const card = cardsByCallId.get(m.tool_call_id);
-      if (card) fillToolCard(card, { ok: true, output: m.content }, 0);
+      const entry = cardsByCallId.get(m.toolCallId);
+      if (entry) fillToolCard(entry, { ok: true, output: m.content });
     }
   }
   chat.scrollTop = chat.scrollHeight;
@@ -298,7 +295,7 @@ async function send() {
 
 function autosize() {
   input.style.height = 'auto';
-  input.style.height = Math.min(input.scrollHeight, 200) + 'px';
+  input.style.height = Math.min(input.scrollHeight, 180) + 'px';
 }
 
 async function newSession() {
@@ -306,6 +303,16 @@ async function newSession() {
   state.activeSession = meta.id;
   clearChat();
   await refreshSessions();
+}
+
+function setSegmented(value) {
+  document.querySelectorAll('#seg-autonomy .seg-btn').forEach((b) => {
+    b.classList.toggle('selected', b.dataset.value === value);
+  });
+}
+
+function setSwitch(on) {
+  $('chk-thinking').setAttribute('aria-checked', on ? 'true' : 'false');
 }
 
 function openSettings() {
@@ -342,14 +349,13 @@ function handleEvent(ev) {
       addAssistantMsg(ev.content, ev.reasoning);
       break;
     case 'tool-call': {
-      const card = makeToolCard(ev.call.id, ev.call.name, ev.danger);
-      card.querySelector('.tc-args').textContent = JSON.stringify(ev.call.arguments ?? {}, null, 2);
+      const entry = makeToolCard(ev.call.id, ev.call.name, ev.danger);
+      entry.card.querySelector('.tc-args').textContent = JSON.stringify(ev.call.arguments ?? {}, null, 2);
       break;
     }
     case 'tool-result': {
-      const card = state.toolCards.get(ev.callId);
-      const t0 = Date.now();
-      if (card) fillToolCard(card, ev.result, 0);
+      const entry = state.toolCards.get(ev.callId);
+      if (entry) fillToolCard(entry, ev.result);
       logLine(
         ev.result.ok
           ? `⚒ ${escapeHtml(ev.name)} <span class="t-ok">ok</span>`
@@ -361,12 +367,27 @@ function handleEvent(ev) {
       addApprovalCard(ev.approval);
       break;
     case 'status':
-      if (ev.sessionId === state.activeSession || ev.status !== 'running') {
-        if (ev.sessionId === state.activeSession) addStatusLine(ev.status, ev.detail);
-        else if (['error', 'stopped', 'done'].includes(ev.status)) refreshSessions();
+      if (ev.sessionId === state.activeSession) {
+        addStatusLine(ev.status, ev.detail);
+      } else if (['error', 'stopped', 'done'].includes(ev.status)) {
+        refreshSessions();
       }
       break;
   }
+}
+
+function wireWindowControls() {
+  $('win-min').addEventListener('click', () => hermes.minimizeWindow());
+  $('win-max').addEventListener('click', () => hermes.maximizeWindow());
+  $('win-close').addEventListener('click', () => hermes.closeWindow());
+  $('titlebar').addEventListener('dblclick', (e) => {
+    if (e.target.closest('.tb-btn')) return;
+    hermes.maximizeWindow();
+  });
+  hermes.onMaximized((maximized) => {
+    $('ic-max').hidden = maximized;
+    $('ic-restore').hidden = !maximized;
+  });
 }
 
 async function init() {
@@ -374,8 +395,10 @@ async function init() {
   const s = state.settings;
 
   $('sel-provider').value = s.providerId;
-  $('sel-autonomy').value = s.approvalMode;
-  $('chk-thinking').checked = s.thinking;
+  setSegmented(s.approvalMode);
+  setSwitch(s.thinking);
+
+  wireWindowControls();
 
   $('sel-provider').addEventListener('change', async (e) => {
     await saveSettingsQuiet({ providerId: e.target.value });
@@ -383,8 +406,19 @@ async function init() {
   });
   $('sel-model').addEventListener('change', (e) => saveSettingsQuiet({ model: e.target.value }));
   $('btn-refresh-models').addEventListener('click', refreshModels);
-  $('sel-autonomy').addEventListener('change', (e) => saveSettingsQuiet({ approvalMode: e.target.value }));
-  $('chk-thinking').addEventListener('change', (e) => saveSettingsQuiet({ thinking: e.target.checked }));
+
+  document.querySelectorAll('#seg-autonomy .seg-btn').forEach((b) => {
+    b.addEventListener('click', async () => {
+      setSegmented(b.dataset.value);
+      await saveSettingsQuiet({ approvalMode: b.dataset.value });
+    });
+  });
+
+  $('chk-thinking').addEventListener('click', async () => {
+    const next = $('chk-thinking').getAttribute('aria-checked') !== 'true';
+    setSwitch(next);
+    await saveSettingsQuiet({ thinking: next });
+  });
 
   $('btn-send').addEventListener('click', send);
   $('btn-stop').addEventListener('click', () => hermes.stopAgent(state.activeSession));
@@ -414,5 +448,5 @@ async function init() {
 }
 
 init().catch((e) => {
-  document.body.innerHTML = `<pre style="padding:20px;color:#f87171">Init failed: ${String(e && e.stack ? e.stack : e)}</pre>`;
+  document.body.innerHTML = `<pre style="padding:20px;color:#ff99a4;font-family:Consolas">Init failed: ${String(e && e.stack ? e.stack : e)}</pre>`;
 });

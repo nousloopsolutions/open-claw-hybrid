@@ -7,87 +7,132 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div id="titlebar">
+    <div class="tb-brand">
+      <span class="logo sm"></span>
+      <span class="tb-title">HermesClaw</span>
+    </div>
+    <div class="tb-caption">Autonomous Desktop Agent</div>
+    <div class="tb-controls">
+      <button id="win-min" class="tb-btn" title="Minimize">
+        <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" stroke-width="1"/></svg>
+      </button>
+      <button id="win-max" class="tb-btn" title="Maximize">
+        <svg id="ic-max" width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg>
+        <svg id="ic-restore" width="10" height="10" viewBox="0 0 10 10" hidden><rect x="0.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor"/><path d="M2.5 2.5v-2h7v7h-2" fill="none" stroke="currentColor"/></svg>
+      </button>
+      <button id="win-close" class="tb-btn close" title="Close">
+        <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1"/></svg>
+      </button>
+    </div>
+  </div>
+
   <div id="app">
     <aside id="sidebar">
-      <div class="brand"><span class="logo">⌘</span><div><b>HERMES<span class="x">×</span>CLAW</b><small>autonomous desktop agent</small></div></div>
-      <button id="btn-new" class="btn primary block">+ New Session</button>
-      <button id="btn-settings" class="btn ghost block">⚙ Settings</button>
-      <div class="side-label">Sessions</div>
+      <div class="nav-section">
+        <button id="btn-new" class="btn accent block">
+          <svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.4"/></svg>
+          New chat
+        </button>
+      </div>
+      <div class="nav-label">Chats</div>
       <div id="session-list"></div>
+      <div class="nav-footer">
+        <button id="btn-settings" class="nav-item">
+          <svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor"/><path d="M8 1.2v2M8 12.8v2M1.2 8h2M12.8 8h2M3.2 3.2l1.4 1.4M11.4 11.4l1.4 1.4M12.8 3.2l-1.4 1.4M4.6 11.4l-1.4 1.4" stroke="currentColor"/></svg>
+          Settings
+        </button>
+      </div>
     </aside>
 
     <main id="main">
       <header id="topbar">
-        <div class="ctl">
+        <div class="field">
           <label>Backend</label>
-          <select id="sel-provider">
-            <option value="ollama">Ollama</option>
-            <option value="openai">Atomic Chat / OpenAI-compat</option>
-          </select>
-        </div>
-        <div class="ctl grow">
-          <label>Model</label>
-          <div class="row">
-            <select id="sel-model"></select>
-            <button id="btn-refresh-models" class="btn ghost sm" title="Reload model list">⟳</button>
+          <div class="combo">
+            <select id="sel-provider">
+              <option value="ollama">Ollama</option>
+              <option value="openai">Atomic Chat / OpenAI-compatible</option>
+            </select>
           </div>
         </div>
-        <div class="ctl">
+        <div class="field grow">
+          <label>Model</label>
+          <div class="row">
+            <div class="combo grow">
+              <select id="sel-model"></select>
+            </div>
+            <button id="btn-refresh-models" class="btn icon" title="Reload model list">
+              <svg width="14" height="14" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 1.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="field">
           <label>Autonomy</label>
-          <select id="sel-autonomy">
-            <option value="confirm">Confirm actions</option>
-            <option value="auto">Full auto</option>
-            <option value="readonly">Read-only</option>
-          </select>
+          <div id="seg-autonomy" class="segmented">
+            <button data-value="confirm" class="seg-btn selected">Confirm</button>
+            <button data-value="auto" class="seg-btn">Auto</button>
+            <button data-value="readonly" class="seg-btn">Read-only</button>
+          </div>
         </div>
-        <div class="ctl check">
+        <div class="field toggle-field">
           <label>Thinking</label>
-          <input type="checkbox" id="chk-thinking" />
+          <button id="chk-thinking" class="switch" role="switch" aria-checked="false" title="Extended thinking for reasoning models">
+            <span class="knob"></span>
+          </button>
         </div>
-        <div id="status-pill" class="pill idle">idle</div>
+        <div id="status-pill" class="status idle"><span class="dot"></span><span id="status-text">idle</span></div>
       </header>
 
-      <div id="chat"></div>
+      <div id="chat-wrap">
+        <div id="chat"></div>
+      </div>
 
       <footer id="composer">
-        <textarea id="input" rows="1" placeholder="Message or goal… (Enter to send, Shift+Enter for newline)"></textarea>
-        <button id="btn-send" class="btn primary">Send ▸</button>
-        <button id="btn-stop" class="btn danger" hidden>■ Stop</button>
+        <div class="composer-shell">
+          <textarea id="input" rows="1" placeholder="Give HermesClaw a task…  (Enter to send, Shift+Enter for a new line)"></textarea>
+          <button id="btn-send" class="send-fab accent" title="Send">
+            <svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 8l12-6-4 6 4 6z" fill="currentColor"/></svg>
+          </button>
+          <button id="btn-stop" class="send-fab danger" title="Stop the agent" hidden>
+            <svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" rx="1.5" fill="currentColor"/></svg>
+          </button>
+        </div>
       </footer>
     </main>
 
     <aside id="rightbar">
       <section>
-        <h3>Approvals <span id="approval-count" class="badge" hidden>0</span></h3>
-        <div id="approval-list" class="empty">none pending</div>
+        <h3><svg width="13" height="13" viewBox="0 0 16 16"><path d="M8 1l7 13H1z" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 6v4M8 12.2v.1" stroke="currentColor" stroke-width="1.4"/></svg> Approvals <span id="approval-count" class="badge" hidden>0</span></h3>
+        <div id="approval-list" class="empty">Nothing pending</div>
       </section>
       <section>
-        <h3>Last Screenshot</h3>
+        <h3><svg width="13" height="13" viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="9" rx="1.5" fill="none" stroke="currentColor"/><path d="M5 15h6" stroke="currentColor"/></svg> Last screenshot</h3>
         <img id="shot" alt="" hidden />
-        <div id="shot-empty" class="empty">no capture yet</div>
+        <div id="shot-empty" class="empty">No capture yet</div>
       </section>
       <section class="grow">
-        <h3>Activity</h3>
+        <h3><svg width="13" height="13" viewBox="0 0 16 16"><path d="M2.5 8a5.5 5.5 0 0 1 9.3-4M13.5 8a5.5 5.5 0 0 1-9.3 4" fill="none" stroke="currentColor"/><path d="M12 1v3h-3M4 15v-3h3" fill="none" stroke="currentColor"/></svg> Activity</h3>
         <div id="activity-log"></div>
       </section>
     </aside>
   </div>
 
   <div id="modal-backdrop" hidden>
-    <div id="modal">
+    <div id="modal" role="dialog" aria-label="Settings">
       <h2>Settings</h2>
       <div class="grid2">
-        <label class="field"><span>Ollama URL</span><input id="f-ollama" type="text" /></label>
-        <label class="field"><span>OpenAI-compatible base URL</span><input id="f-openai" type="text" /></label>
+        <label class="field"><span>Ollama URL</span><input id="f-ollama" type="text" spellcheck="false" /></label>
+        <label class="field"><span>OpenAI-compatible base URL</span><input id="f-openai" type="text" spellcheck="false" /></label>
         <label class="field"><span>API key (optional)</span><input id="f-key" type="password" /></label>
-        <label class="field"><span>Model override</span><input id="f-model" type="text" placeholder="qwen3:32b, llama4, …" /></label>
+        <label class="field"><span>Model override</span><input id="f-model" type="text" placeholder="qwen3:32b, llama4, …" spellcheck="false" /></label>
         <label class="field"><span>Temperature</span><input id="f-temp" type="number" min="0" max="2" step="0.05" /></label>
         <label class="field"><span>Max steps per turn</span><input id="f-steps" type="number" min="1" max="100" /></label>
       </div>
-      <p class="hint">Ollama default port is 11434. For Atomic Chat or LM Studio set the OpenAI-compatible base URL (e.g. http://127.0.0.1:8080/v1). Vision models are required for screenshots to be understood.</p>
+      <p class="hint">Ollama listens on port 11434 by default. For Atomic Chat or LM Studio point the OpenAI-compatible base URL at your server (e.g. http://127.0.0.1:8080/v1). A vision-capable model is required for the agent to understand screenshots.</p>
       <div class="modal-actions">
-        <button id="btn-cancel" class="btn ghost">Cancel</button>
-        <button id="btn-save" class="btn primary">Save</button>
+        <button id="btn-cancel" class="btn">Cancel</button>
+        <button id="btn-save" class="btn accent">Save</button>
       </div>
     </div>
   </div>

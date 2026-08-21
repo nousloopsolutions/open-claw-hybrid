@@ -10,11 +10,44 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
-    "start": "electron ."
+    "start": "electron .",
+    "dist": "tsc -p tsconfig.json && electron-builder --win --x64",
+    "dist:dir": "tsc -p tsconfig.json && electron-builder --win --x64 --dir"
+  },
+  "build": {
+    "appId": "io.hermesclaw.desktop",
+    "productName": "HermesClaw",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "src/renderer/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "HermesClaw",
+      "artifactName": "HermesClaw-Setup-${version}-x64.exe"
+    }
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "electron": "^34.0.0",
+    "electron-builder": "^25.1.8",
     "typescript": "^5.7.2"
   }
 }
