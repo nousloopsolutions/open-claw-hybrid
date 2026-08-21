@@ -16,8 +16,12 @@ The repo contains a Next.js 16 starter template plus a standalone Electron deskt
   - LLM providers: Ollama + OpenAI-compatible (Atomic Chat/LM Studio), runtime model switching, thinking passthrough
   - Autonomous agent loop with 19 tools: shell, files, screenshot, mouse/keyboard (user32 SendInput/SendKeys on Windows, xdotool on Linux), window enum/focus/close, clipboard, wait, task_done
   - Autonomy modes: confirm (approval cards) / full auto / read-only
-  - Session history persisted to userData; vanilla JS dark UI with approvals panel, activity log, screenshot pane
-  - Verified: `bun run typecheck` clean; provider smoke test, end-to-end agent loop test, approval-gate test all pass
+  - Session history persisted to userData; verified: typecheck clean, provider/agent-loop/approval tests pass
+- [x] **Windows 11 Fluent UI + x64 installer** (2026-08-21, commit b5adba2):
+  - Frameless window with custom title bar (min/max/close IPC), Segoe UI Variable, mica-style dark theme
+  - WinUI controls: segmented autonomy control, toggle switch, combo boxes, accent buttons, Fluent cards/toasts
+  - electron-builder NSIS x64 config (`npm run dist`); build verified end-to-end in sandbox (wine + wine32 installed) producing valid `HermesClaw-Setup-0.1.0-x64.exe` (~83MB)
+  - Installer binary NOT in git (remote rejects packs >850KB); rebuild locally with `npm run dist` on Windows
 
 ## Current Structure
 
