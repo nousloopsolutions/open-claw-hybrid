@@ -1,4 +1,4 @@
-const hermes = window.hermes;
+const hc = window.hermes;
 
 const state = {
   settings: null,
@@ -178,12 +178,12 @@ function addApprovalCard(approval) {
     `<div class="approval-actions"><button class="btn accent btn-ok">Approve</button>` +
     `<button class="btn danger btn-no">Deny</button></div>`;
   card.querySelector('.btn-ok').addEventListener('click', async () => {
-    await hermes.resolveApproval(approval.id, true);
+    await hc.resolveApproval(approval.id, true);
     card.remove();
     updateBadge();
   });
   card.querySelector('.btn-no').addEventListener('click', async () => {
-    await hermes.resolveApproval(approval.id, false);
+    await hc.resolveApproval(approval.id, false);
     card.remove();
     updateBadge();
   });
@@ -193,14 +193,14 @@ function addApprovalCard(approval) {
 }
 
 async function saveSettingsQuiet(patch) {
-  state.settings = await hermes.saveSettings(patch);
+  state.settings = await hc.saveSettings(patch);
 }
 
 async function refreshModels() {
   const sel = $('sel-model');
   sel.innerHTML = '<option>loading…</option>';
   try {
-    const models = await hermes.listModels();
+    const models = await hc.listModels();
     sel.innerHTML = '';
     if (!models.length) {
       sel.innerHTML = '<option value="">(none found — check Settings)</option>';
@@ -230,7 +230,7 @@ async function refreshModels() {
 }
 
 async function refreshSessions() {
-  state.sessions = await hermes.listSessions();
+  state.sessions = await hc.listSessions();
   const list = $('session-list');
   list.innerHTML = '';
   for (const s of state.sessions) {
@@ -251,7 +251,7 @@ function clearChat() {
 async function activateSession(id) {
   state.activeSession = id;
   clearChat();
-  const data = await hermes.loadSession(id);
+  const data = await hc.loadSession(id);
   if (!data) return;
   renderHistory(data.messages);
   await refreshSessions();
@@ -286,7 +286,7 @@ async function send() {
   autosize();
   addUserMsg(text);
   try {
-    await hermes.sendChat(state.activeSession, text);
+    await hc.sendChat(state.activeSession, text);
   } catch (e) {
     toast(`✖ ${e.message || e}`, true);
     setStatus('idle', 'idle');
@@ -299,7 +299,7 @@ function autosize() {
 }
 
 async function newSession() {
-  const meta = await hermes.newSession();
+  const meta = await hc.newSession();
   state.activeSession = meta.id;
   clearChat();
   await refreshSessions();
@@ -377,21 +377,21 @@ function handleEvent(ev) {
 }
 
 function wireWindowControls() {
-  $('win-min').addEventListener('click', () => hermes.minimizeWindow());
-  $('win-max').addEventListener('click', () => hermes.maximizeWindow());
-  $('win-close').addEventListener('click', () => hermes.closeWindow());
+  $('win-min').addEventListener('click', () => hc.minimizeWindow());
+  $('win-max').addEventListener('click', () => hc.maximizeWindow());
+  $('win-close').addEventListener('click', () => hc.closeWindow());
   $('titlebar').addEventListener('dblclick', (e) => {
     if (e.target.closest('.tb-btn')) return;
-    hermes.maximizeWindow();
+    hc.maximizeWindow();
   });
-  hermes.onMaximized((maximized) => {
+  hc.onMaximized((maximized) => {
     $('ic-max').hidden = maximized;
     $('ic-restore').hidden = !maximized;
   });
 }
 
 async function init() {
-  state.settings = await hermes.getSettings();
+  state.settings = await hc.getSettings();
   const s = state.settings;
 
   $('sel-provider').value = s.providerId;
@@ -421,7 +421,7 @@ async function init() {
   });
 
   $('btn-send').addEventListener('click', send);
-  $('btn-stop').addEventListener('click', () => hermes.stopAgent(state.activeSession));
+  $('btn-stop').addEventListener('click', () => hc.stopAgent(state.activeSession));
   $('btn-new').addEventListener('click', newSession);
   $('btn-settings').addEventListener('click', openSettings);
   $('btn-cancel').addEventListener('click', () => closeSettings(false));
@@ -435,9 +435,9 @@ async function init() {
   });
   input.addEventListener('input', autosize);
 
-  hermes.onEvent(handleEvent);
+  hc.onEvent(handleEvent);
 
-  const sessions = await hermes.listSessions();
+  const sessions = await hc.listSessions();
   if (sessions.length) {
     state.activeSession = sessions[0].id;
     await activateSession(sessions[0].id);
