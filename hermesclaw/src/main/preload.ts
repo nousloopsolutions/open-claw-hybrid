@@ -1,5 +1,22 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
-import { AgentEvent, Ch, HermesBridge, Settings } from '../shared/protocol';
+import { AgentEvent, HermesBridge, Settings } from '../shared/protocol';
+
+const Ch = {
+  Event: 'agent:event',
+  SettingsGet: 'settings:get',
+  SettingsSet: 'settings:set',
+  ListModels: 'providers:list-models',
+  SessionsNew: 'sessions:new',
+  SessionsList: 'sessions:list',
+  SessionsLoad: 'sessions:load',
+  ChatSend: 'chat:send',
+  AgentStop: 'agent:stop',
+  ApprovalResolve: 'approvals:resolve',
+  WinMinimize: 'window:minimize',
+  WinMaximize: 'window:maximize',
+  WinClose: 'window:close',
+  WinStateEvent: 'window:state',
+} as const;
 
 const bridge: HermesBridge = {
   getSettings: () => ipcRenderer.invoke(Ch.SettingsGet),
