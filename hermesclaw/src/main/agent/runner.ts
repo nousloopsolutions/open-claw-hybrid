@@ -12,15 +12,96 @@ import {
   ToolResult,
 } from '../../shared/protocol';
 import { createProvider } from '../providers';
-import { inspectWorkspacePath } from '../desktop/files';
+import { inspectWorkspacePath, ResolvedWorkspacePath } from '../desktop/files';
 import { getToolDef, getToolDefs, runTool } from '../desktop/tools';
 import { buildSystemPrompt } from './prompts';
 
 const APPROVAL_TIMEOUT_MS = 300000;
+const MAX_APPROVAL_PREVIEW_CHARS = 2000;
+const MAX_PREVIEW_KEY_CHARS = 128;
 const FILE_READ_TOOLS = new Set(['read_file', 'list_dir', 'search_files']);
 
 function argStr(v: unknown): string {
   return typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v);
+}
+
+function truncatePreviewKey(key: string): string {
+  if (key.length <= MAX_PREVIEW_KEY_CHARS) return key;
+  return `${key.slice(0, MAX_PREVIEW_KEY_CHARS)}...[truncated key]`;
+}
+
+function compactPreviewValue(value: unknown, maxStringLen: number, depth = 0): unknown {
+  if (typeof value === 'string') {
+    if (value.length <= maxStringLen) return value;
+    return `${value.slice(0, maxStringLen)}...[truncated ${value.length - maxStringLen} chars]`;
+  }
+  if (depth >= 4) return value;
+  if (Array.isArray(value)) {
+    const items = value.slice(0, 20).map((item) => compactPreviewValue(item, maxStringLen, depth + 1));
+    if (value.length > 20) items.push(`...[+${value.length - 20} more items]`);
+    return items;
+  }
+  if (value && typeof value === 'object') {
+    const obj: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === '__proto__') continue;
+      obj[truncatePreviewKey(k)] = compactPreviewValue(v, maxStringLen, depth + 1);
+    }
+    return obj;
+  }
+  return value;
+}
+
+function sanitizePreviewArgs(
+  args: Record<string, unknown> | undefined,
+  maxStringLen?: number
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!args || typeof args !== 'object') return out;
+  for (const [k, v] of Object.entries(args)) {
+    if (k === '_approval' || k === '__proto__') continue;
+    const safeKey = maxStringLen === undefined ? k : truncatePreviewKey(k);
+    out[safeKey] = maxStringLen === undefined ? v : compactPreviewValue(v, maxStringLen);
+  }
+  return out;
+}
+
+function buildApprovalPreview(
+  args: Record<string, unknown> | undefined,
+  details?: Record<string, unknown>
+): string {
+  try {
+    const cleanArgs = sanitizePreviewArgs(args);
+    const payload = details ? { _approval: details, arguments: cleanArgs } : cleanArgs;
+    let serialized = JSON.stringify(payload, null, 2);
+    if (serialized.length <= MAX_APPROVAL_PREVIEW_CHARS) {
+      return serialized;
+    }
+
+    const keyCount = Math.max(1, Object.keys(cleanArgs).length);
+    const perKeyMax = Math.max(120, Math.floor(1000 / keyCount));
+    for (const limit of [perKeyMax, 64]) {
+      const compactedArgs = sanitizePreviewArgs(args, limit);
+      const compactedPayload = details ? { _approval: details, arguments: compactedArgs } : compactedArgs;
+      serialized = JSON.stringify(compactedPayload, null, 2);
+      if (serialized.length <= MAX_APPROVAL_PREVIEW_CHARS) {
+        return serialized;
+      }
+    }
+    return serialized.slice(0, MAX_APPROVAL_PREVIEW_CHARS);
+  } catch {
+    if (details) {
+      try {
+        return JSON.stringify({ _approval: details, arguments: String(args) }, null, 2).slice(
+          0,
+          MAX_APPROVAL_PREVIEW_CHARS
+        );
+      } catch {
+        // fall through
+      }
+    }
+    return String(args).slice(0, MAX_APPROVAL_PREVIEW_CHARS);
+  }
 }
 
 export interface RunnerDeps {
@@ -185,19 +266,24 @@ export class AgentRunner {
     let allowOutsideWorkspace = false;
     let allowClipboardRead = false;
     let approvalDetails: Record<string, unknown> | undefined;
+    let rawFilePath: string | undefined;
+    let approvedResolvedPath: string | undefined;
+    let approvedWorkspaceRoot: string | undefined;
 
     if (FILE_READ_TOOLS.has(call.name)) {
-      const rawPath = call.name === 'read_file' ? argStr(call.arguments?.path) : (argStr(call.arguments?.path) || '.');
+      rawFilePath = call.name === 'read_file' ? argStr(call.arguments?.path) : (argStr(call.arguments?.path) || '.');
       try {
-        const pathInfo = await inspectWorkspacePath(rawPath, workspaceRoot);
+        const pathInfo = await inspectWorkspacePath(rawFilePath, workspaceRoot);
         if (!pathInfo.withinWorkspace) {
           effectiveDanger = 'actuating';
+          approvedResolvedPath = pathInfo.resolvedPath;
+          approvedWorkspaceRoot = pathInfo.workspaceRoot;
           approvalDetails = {
             reason: pathInfo.hasDotDot
               ? "Path traversal ('..') escapes workspace"
               : 'Path is outside workspace root',
-            workspaceRoot: pathInfo.workspaceRoot,
             resolvedPath: pathInfo.resolvedPath,
+            workspaceRoot: pathInfo.workspaceRoot,
           };
         }
       } catch (err) {
@@ -226,13 +312,32 @@ export class AgentRunner {
       if (approvalMode === 'confirm') {
         const approved = await this.requestApproval(call, approvalDetails);
         if (!approved) return { ok: false, output: 'ERROR: user denied this action. Do not retry silently.' };
+        if (FILE_READ_TOOLS.has(call.name) && approvedResolvedPath !== undefined && rawFilePath !== undefined) {
+          let recheck: ResolvedWorkspacePath;
+          try {
+            recheck = await inspectWorkspacePath(rawFilePath, workspaceRoot);
+          } catch (err) {
+            return { ok: false, output: `ERROR: ${err instanceof Error ? err.message : String(err)}` };
+          }
+          if (recheck.resolvedPath !== approvedResolvedPath || recheck.workspaceRoot !== approvedWorkspaceRoot) {
+            return {
+              ok: false,
+              output: `ERROR: target path changed during approval (expected '${approvedResolvedPath}', got '${recheck.resolvedPath}')`,
+            };
+          }
+        }
       }
       if (FILE_READ_TOOLS.has(call.name)) allowOutsideWorkspace = true;
       if (call.name === 'clipboard_read') allowClipboardRead = true;
     }
 
+    const effectiveArgs =
+      FILE_READ_TOOLS.has(call.name) && approvedResolvedPath !== undefined
+        ? { ...(call.arguments ?? {}), path: approvedResolvedPath }
+        : (call.arguments ?? {});
+
     try {
-      return await runTool(call.name, call.arguments ?? {}, {
+      return await runTool(call.name, effectiveArgs, {
         screenshotDir: this.deps.screenshotDir,
         workspaceRoot,
         allowOutsideWorkspace,
@@ -245,13 +350,7 @@ export class AgentRunner {
 
   private requestApproval(call: ToolCallRequest, details?: Record<string, unknown>): Promise<boolean> {
     const id = randomUUID();
-    let preview = '';
-    try {
-      const payload = details ? { _approval: details, ...(call.arguments ?? {}) } : (call.arguments ?? {});
-      preview = JSON.stringify(payload, null, 2).slice(0, 2000);
-    } catch {
-      preview = String(call.arguments);
-    }
+    const preview = buildApprovalPreview(call.arguments, details);
     const approval: PendingApproval = { id, sessionId: this.deps.sessionId, tool: call.name, argsPreview: preview };
     this.emit({ type: 'approval-request', sessionId: this.deps.sessionId, approval });
 
