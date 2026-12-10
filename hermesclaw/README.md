@@ -27,46 +27,71 @@ Inspired by the architecture of Hermes-style swappable reasoning models and Open
 
 ## Requirements
 
-- Node.js >= 20 (or Bun)
-- Windows 10/11 recommended for full desktop control (Linux works via xdotool/wmctrl where installed)
+- **Node.js >= 22.12.0** (required by `electron@^43.4.1`; `package.json` `engines` currently lists `>=20`) or **Bun**
+- **Windows 10/11** recommended for full desktop control:
+  - On **Linux**, `shell` (`bash`), file tools, and Electron `screenshot` (`desktopCapturer`) work out of the box; mouse/keyboard automation requires `xdotool`, window management requires `wmctrl`, and clipboard tools require `xclip` or `xsel`.
+  - On **macOS**, `shell` (`bash`), file tools, and Electron `screenshot` work; mouse/keyboard/window/clipboard tools fall back to X11 utilities (`xdotool`, `wmctrl`, `xclip`/`xsel`) and do not have native macOS backends.
 - A local model server:
   - Ollama: `ollama pull qwen3:8b` (vision-capable model needed if you want the agent to *see* screenshots, e.g. `qwen2.5vl`, `llama4`)
   - or any OpenAI-compatible server
+  - or `node fake-ollama.js` (included mock server on `http://127.0.0.1:11434` for local UI round-trip testing)
 
 ## Run
 
 ```bash
 cd hermesclaw
-npm install        # downloads electron binary via postinstall
-npm run build      # compile TypeScript to dist/
-npx electron .     # launch
+npm install          # installs dependencies (also creates an untracked package-lock.json)
+npm run typecheck    # optional: typecheck without emitting
+npm run build        # compile TypeScript to dist/
+npm start            # or: npx electron . (downloads Electron binary on first run)
 ```
+
+> **Note on Electron binary download:** `electron` 43.x does not use a `postinstall` script — `npm install` installs the package without downloading the Electron binary. The first `electron` invocation (`npm start`, `npx electron .`, or `npx electron --version`) downloads the binary automatically (`Downloading Electron binary...`).
 
 Bun users:
 
 ```bash
+cd hermesclaw
 bun install
 bun run build
-bunx electron .    # fetches the electron binary on demand
+bunx electron .      # downloads/runs the Electron binary
 ```
 
-If `bun install` did not download the Electron binary, add `"trustedDependencies": ["electron"]` to package.json and reinstall, or just use `npx electron .`.
+## Verification (smoke tests)
+
+After `npm run build` (the test scripts import compiled files from `dist/`):
+
+```bash
+cd hermesclaw
+npm run build
+node test-provider.js
+node test-agent.js
+node test-approval.js
+```
+
+For manual UI testing without a live LLM backend, run `node fake-ollama.js` in one terminal and `npm start` in another.
 
 ## Windows x64 installer
 
-A ready-made installer is committed at `hermesclaw/artifacts/HermesClaw-Setup-0.1.0-x64.exe` (NSIS, 64-bit). It installs per-user with desktop + Start Menu shortcuts and lets you pick the install directory.
-
-To rebuild the installer yourself:
+No prebuilt installer is committed in the repository (`hermesclaw/artifacts/` is gitignored). Build the NSIS installer or unpacked app locally:
 
 ```bash
 cd hermesclaw
 npm install
-npm run dist       # produces release/HermesClaw-Setup-<version>-x64.exe
+npm run dist         # produces release/HermesClaw-Setup-0.1.0-x64.exe (and release/win-unpacked/)
+```
+
+To build only the unpacked directory without creating the NSIS `.exe` installer:
+
+```bash
+cd hermesclaw
+npm run dist:dir     # produces release/win-unpacked/HermesClaw.exe
 ```
 
 Notes:
 - Building on **Windows** works out of the box.
-- Building on Linux requires Wine (`sudo apt install wine wine32 wine64`) because electron-builder stamps the exe icon/version resources through rcedit.
+- Building on **macOS** works out of the box via `electron-builder` (downloads `winCodeSign`, `wine-4.0.1-mac`, and `nsis` binaries automatically on first run; produces an unsigned installer unless code-signing credentials are configured).
+- Building on **Linux** requires Wine (`sudo apt install wine wine32 wine64`) if system Wine is needed by `electron-builder` / `rcedit` to stamp the `.exe` icon and version resources.
 - The UI is a custom frameless window styled after Windows 11 Fluent (WinUI): title bar with min/max/close, Segoe UI Variable, mica-style layers, segmented autonomy control, toggle switch, acrylic-ish panels.
 
 ## Usage
@@ -93,6 +118,10 @@ Notes:
 ## Architecture
 
 ```
+build/
+  icon.ico                Windows app icon
+scripts/
+  gen-icon.js             Generates build/icon.ico
 src/
   shared/protocol.ts      IPC channels + message/tool/event types
   main/
@@ -116,6 +145,10 @@ src/
       screen.ts           desktopCapturer screenshots
       tools.ts            tool registry (schemas + handlers + danger levels)
   renderer/               vanilla JS UI (chat, approvals, activity, settings)
+fake-ollama.js            local mock Ollama server on 127.0.0.1:11434
+test-agent.js             AgentRunner smoke test (requires npm run build)
+test-approval.js          approval-gate smoke test (requires npm run build)
+test-provider.js          OllamaProvider smoke test (requires npm run build)
 ```
 
 The loop: `user goal → LLM (+19 tool schemas) → tool_calls → approval gate → execute → results/images back into context → … → task_done`.
