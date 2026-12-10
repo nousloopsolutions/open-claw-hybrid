@@ -34,6 +34,7 @@ function run() {
 
   assert.strictEqual(isAllowedNavigationUrl(appEntryUrl, appEntryUrl), true);
   assert.strictEqual(isAllowedNavigationUrl(`${appEntryUrl}?reload=1#top`, appEntryUrl), true);
+  assert.strictEqual(isAllowedNavigationUrl(`${appEntryUrl}/`, appEntryUrl), false);
 
   const otherFileUrl = getAppEntryUrl(path.resolve(__dirname, 'src', 'renderer', 'other.html'));
   const traversalFileUrl = new URL('../package.json', appEntryUrl).href;
@@ -49,20 +50,60 @@ function run() {
   assert.strictEqual(isAllowedNavigationUrl('not-a-url', appEntryUrl), false);
   assert.strictEqual(isAllowedNavigationUrl('', appEntryUrl), false);
 
-  // win32 case-insensitive drive/path check
+  // win32 case-insensitive drive/path check & trailing-slash rejection
   assert.strictEqual(
     isAllowedNavigationUrl('file:///c:/Hermes/src/renderer/index.html', 'file:///C:/hermes/src/renderer/index.html', 'win32'),
     true
+  );
+  assert.strictEqual(
+    isAllowedNavigationUrl('file:///c:/Hermes/src/renderer/index.html?a=1#b', 'file:///C:/hermes/src/renderer/index.html', 'win32'),
+    true
+  );
+  assert.strictEqual(
+    isAllowedNavigationUrl('file:///c:/Hermes/src/renderer/index.html/', 'file:///C:/hermes/src/renderer/index.html', 'win32'),
+    false
+  );
+  assert.strictEqual(
+    isAllowedNavigationUrl('file:///c:/Hermes/src/renderer/index.html\\', 'file:///C:/hermes/src/renderer/index.html', 'win32'),
+    false
   );
   assert.strictEqual(
     isAllowedNavigationUrl('file:///c:/Hermes/src/renderer/evil.html', 'file:///C:/hermes/src/renderer/index.html', 'win32'),
     false
   );
 
-  // http(s) origin checks (if an http/https entry URL is ever tested)
+  // http(s) origin checks & userinfo rejection (if an http/https entry URL is ever tested)
   assert.strictEqual(
     isAllowedNavigationUrl('http://127.0.0.1:5173/chat?x=1', 'http://127.0.0.1:5173/index.html'),
     true
+  );
+  assert.strictEqual(
+    isAllowedNavigationUrl('http://localhost:5173/@user?email=a@b.com#@top', 'http://localhost:5173/index.html'),
+    true
+  );
+  assert.strictEqual(
+    isAllowedNavigationUrl('http://user@localhost:5173/', 'http://localhost:5173/index.html'),
+    false
+  );
+  assert.strictEqual(
+    isAllowedNavigationUrl('http://evil.com:80@localhost:5173/', 'http://localhost:5173/index.html'),
+    false
+  );
+  assert.strictEqual(
+    isAllowedNavigationUrl('http://@localhost:5173/', 'http://localhost:5173/index.html'),
+    false
+  );
+  assert.strictEqual(
+    isAllowedNavigationUrl('http://:@localhost:5173/', 'http://localhost:5173/index.html'),
+    false
+  );
+  assert.strictEqual(
+    isAllowedNavigationUrl('http:@localhost:5173/', 'http://localhost:5173/index.html'),
+    false
+  );
+  assert.strictEqual(
+    isAllowedNavigationUrl('http://localhost:5173/index.html', 'http://user@localhost:5173/index.html'),
+    false
   );
   assert.strictEqual(
     isAllowedNavigationUrl('http://127.0.0.1:9999/index.html', 'http://127.0.0.1:5173/index.html'),
@@ -164,6 +205,7 @@ function run() {
   assert.ok(/setWindowOpenHandler\(\s*handleWindowOpen\s*\)/.test(mainTs), 'main.ts must setWindowOpenHandler');
   assert.ok(/\.on\(\s*['"]will-navigate['"]/.test(mainTs), 'main.ts must register will-navigate');
   assert.ok(/\.on\(\s*['"]will-redirect['"]/.test(mainTs), 'main.ts must register will-redirect');
+  assert.ok(/\.on\(\s*['"]will-frame-navigate['"]/.test(mainTs), 'main.ts must register will-frame-navigate');
 
   const rawHandleMatches = mainTs.match(/ipcMain\.handle\s*\(/g) || [];
   const rawOnMatches = mainTs.match(/ipcMain\.on\s*\(/g) || [];

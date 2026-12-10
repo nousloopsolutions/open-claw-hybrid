@@ -38,6 +38,18 @@ export function getAppEntryUrl(appEntryPath: string): string {
   return pathToFileURL(path.resolve(appEntryPath)).href;
 }
 
+function hasAuthorityUserinfo(rawUrl: string): boolean {
+  const sanitized = rawUrl
+    .replace(/[\t\n\r]/g, '')
+    .replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
+  const match = /^https?:[/\\]*(.*)$/i.exec(sanitized);
+  if (!match) return false;
+  const rest = match[1];
+  const authorityEnd = rest.search(/[/?#\\]/);
+  const authority = authorityEnd === -1 ? rest : rest.slice(0, authorityEnd);
+  return authority.includes('@');
+}
+
 export function isAllowedNavigationUrl(
   targetUrl: string,
   appEntryUrl: string,
@@ -57,6 +69,9 @@ export function isAllowedNavigationUrl(
   if (appParsed.protocol === 'file:') {
     if (targetParsed.protocol !== 'file:') return false;
     if (targetParsed.hostname !== '' || appParsed.hostname !== '') return false;
+    if (targetParsed.pathname.endsWith('/') && !appParsed.pathname.endsWith('/')) {
+      return false;
+    }
     try {
       const targetPath = path.resolve(fileURLToPath(targetParsed));
       const appPath = path.resolve(fileURLToPath(appParsed));
@@ -71,6 +86,16 @@ export function isAllowedNavigationUrl(
 
   if (appParsed.protocol === 'http:' || appParsed.protocol === 'https:') {
     if (targetParsed.protocol !== appParsed.protocol) return false;
+    if (
+      targetParsed.username !== '' ||
+      targetParsed.password !== '' ||
+      appParsed.username !== '' ||
+      appParsed.password !== '' ||
+      hasAuthorityUserinfo(targetUrl) ||
+      hasAuthorityUserinfo(appEntryUrl)
+    ) {
+      return false;
+    }
     if (appParsed.origin === 'null' || targetParsed.origin === 'null') return false;
     return targetParsed.origin === appParsed.origin;
   }

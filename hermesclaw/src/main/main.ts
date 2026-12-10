@@ -140,6 +140,7 @@ function createWindow(): void {
   win.webContents.setWindowOpenHandler(handleWindowOpen);
   win.webContents.on('will-navigate', willNavigate);
   win.webContents.on('will-redirect', willNavigate);
+  win.webContents.on('will-frame-navigate', willNavigate);
   win.once('ready-to-show', () => win?.show());
   void win.loadFile(entryPath);
   win.on('maximize', () => win?.webContents.send(Ch.WinStateEvent, true));
