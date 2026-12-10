@@ -16,15 +16,23 @@ export function isWindows(): boolean {
   return process.platform === 'win32';
 }
 
-export async function runCommand(command: string, opts: { timeoutMs?: number; cwd?: string } = {}): Promise<ShellResult> {
+export interface CommandOptions {
+  timeoutMs?: number;
+  cwd?: string;
+}
+
+async function spawnAndCollect(
+  command: string,
+  args: string[],
+  opts: CommandOptions & { windowsHide?: boolean } = {}
+): Promise<ShellResult> {
   const timeoutMs = Math.min(Math.max(opts.timeoutMs ?? 30000, 1000), 300000);
   return new Promise((resolve) => {
-    const child = isWindows()
-      ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], {
-          cwd: opts.cwd,
-          windowsHide: true,
-        })
-      : spawn('bash', ['-c', command], { cwd: opts.cwd });
+    const child = spawn(command, args, {
+      cwd: opts.cwd,
+      ...(opts.windowsHide !== undefined ? { windowsHide: opts.windowsHide } : {}),
+      shell: false,
+    });
 
     let stdout = '';
     let stderr = '';
@@ -62,6 +70,20 @@ export async function runCommand(command: string, opts: { timeoutMs?: number; cw
       resolve({ code, stdout, stderr, timedOut });
     });
   });
+}
+
+export async function runCommandArgs(command: string, args: string[], opts: CommandOptions = {}): Promise<ShellResult> {
+  return spawnAndCollect(command, args, opts);
+}
+
+export async function runCommand(command: string, opts: CommandOptions = {}): Promise<ShellResult> {
+  return isWindows()
+    ? spawnAndCollect(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
+        { ...opts, windowsHide: true }
+      )
+    : spawnAndCollect('bash', ['-c', command], opts);
 }
 
 export async function runPowerShell(script: string, timeoutMs = 30000): Promise<ShellResult> {

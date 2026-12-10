@@ -1,4 +1,4 @@
-import { isWindows, runCommand, runPowerShell, xdotoolAvailable } from './shell';
+import { isWindows, runCommand, runCommandArgs, runPowerShell, xdotoolAvailable } from './shell';
 
 const U32 = `Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class HC32{[DllImport("user32.dll")]public static extern bool SetCursorPos(int x,int y);[DllImport("user32.dll")]public static extern void mouse_event(uint f,uint dx,uint dy,uint d,UIntPtr e);}'`;
 
@@ -54,11 +54,33 @@ const KEY_TOKENS: Record<string, string> = {
   right: '{RIGHT}',
 };
 
-function keyToken(key: string): string {
+const MODIFIERS: Record<string, string> = {
+  ctrl: '^',
+  control: '^',
+  alt: '%',
+  shift: '+',
+};
+
+function normalizeNonModifierKey(key: string): { normalized: string; sendKey: string } {
+  if (typeof key !== 'string' || !/^[\x21-\x7e]+$/.test(key)) {
+    throw new Error(`Invalid key: ${JSON.stringify(key)}`);
+  }
   const k = key.toLowerCase();
-  if (/^f([1-9]|1[0-2])$/.test(k)) return `{${k.toUpperCase()}}`;
-  if (KEY_TOKENS[k] !== undefined) return KEY_TOKENS[k];
-  return k.length === 1 ? k : `{${k.toUpperCase()}}`;
+  if (Object.prototype.hasOwnProperty.call(MODIFIERS, k)) {
+    throw new Error(`Invalid key "${key}": modifiers must be passed to hotkey()`);
+  }
+  if (/^f([1-9]|1[0-2])$/.test(k)) {
+    return { normalized: k, sendKey: `{${k.toUpperCase()}}` };
+  }
+  if (Object.prototype.hasOwnProperty.call(KEY_TOKENS, k)) {
+    return { normalized: k, sendKey: KEY_TOKENS[k] };
+  }
+  if (/^[a-z0-9]$/.test(k)) {
+    return { normalized: k, sendKey: k };
+  }
+  throw new Error(
+    `Invalid key "${key}": allowed keys are ${Object.keys(KEY_TOKENS).join(', ')}, f1-f12, or a single alphanumeric character`
+  );
 }
 
 export async function mouseMove(x: number, y: number): Promise<void> {
@@ -111,15 +133,16 @@ async function sendKeysRaw(tokens: string): Promise<void> {
 
 async function xdotoolKey(combo: string): Promise<void> {
   if (!(await xdotoolAvailable())) throw new Error('xdotool not installed');
-  const r = await runCommand(`xdotool key ${combo}`, { timeoutMs: 10000 });
+  const r = await runCommandArgs('xdotool', ['key', combo], { timeoutMs: 10000 });
   if (r.code !== 0) throw new Error(r.stderr);
 }
 
 export async function typeText(text: string): Promise<void> {
   if (!text) return;
   if (!isWindows()) {
-    const escaped = text.replace(/'/g, `'\\''`);
-    await xdotoolKey(`type --delay 10 -- '${escaped}'`);
+    if (!(await xdotoolAvailable())) throw new Error('xdotool not installed');
+    const r = await runCommandArgs('xdotool', ['type', '--delay', '10', '--', text], { timeoutMs: 10000 });
+    if (r.code !== 0) throw new Error(r.stderr);
     return;
   }
   await sendKeysRaw(escapeSendKeys(text.slice(0, 4000)));
@@ -130,27 +153,38 @@ export async function typeText(text: string): Promise<void> {
 }
 
 export async function pressKey(key: string): Promise<void> {
+  const { normalized, sendKey } = normalizeNonModifierKey(key);
   if (!isWindows()) {
-    await xdotoolKey(key.toLowerCase());
+    await xdotoolKey(normalized);
     return;
   }
-  await sendKeysRaw(keyToken(key));
+  await sendKeysRaw(sendKey);
 }
 
 export async function hotkey(keys: string[]): Promise<void> {
-  if (!keys.length) throw new Error('no keys provided');
+  if (!Array.isArray(keys) || !keys.length) throw new Error('no keys provided');
+  const modifierParts: string[] = [];
+  let prefix = '';
+  let lastKey: { normalized: string; sendKey: string } | null = null;
+  for (const raw of keys) {
+    if (typeof raw !== 'string' || !/^[\x21-\x7e]+$/.test(raw)) {
+      throw new Error(`Invalid key: ${JSON.stringify(raw)}`);
+    }
+    const k = raw.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(MODIFIERS, k)) {
+      prefix += MODIFIERS[k];
+      modifierParts.push(k);
+    } else {
+      if (lastKey !== null) {
+        throw new Error(`hotkey accepts only one non-modifier key (got "${lastKey.normalized}" and "${raw}")`);
+      }
+      lastKey = normalizeNonModifierKey(raw);
+    }
+  }
+  if (lastKey === null) throw new Error('hotkey needs one non-modifier key (Windows win-key combos unsupported)');
   if (!isWindows()) {
-    await xdotoolKey(keys.join('+'));
+    await xdotoolKey([...modifierParts, lastKey.normalized].join('+'));
     return;
   }
-  const mods: Record<string, string> = { ctrl: '^', control: '^', alt: '%', shift: '+' };
-  let prefix = '';
-  let last: string | null = null;
-  for (const k of keys) {
-    const m = mods[k.toLowerCase()];
-    if (m) prefix += m;
-    else last = k;
-  }
-  if (last === null) throw new Error('hotkey needs one non-modifier key (Windows win-key combos unsupported)');
-  await sendKeysRaw(`${prefix}${keyToken(last)}`);
+  await sendKeysRaw(`${prefix}${lastKey.sendKey}`);
 }
