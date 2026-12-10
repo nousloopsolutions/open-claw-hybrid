@@ -1,4 +1,13 @@
 import { ChatMessage, ModelResponse, ToolDefinition, ToolCallRequest } from '../../shared/protocol';
+import {
+  ProviderLimits,
+  createRequestScope,
+  formatErrorText,
+  readBoundedText,
+  resolveLimits,
+} from './http';
+
+export type { ProviderLimits } from './http';
 
 export function safeJsonParse(text: string): Record<string, unknown> {
   try {
@@ -28,32 +37,32 @@ function toOllama(m: ChatMessage): OllamaMessage {
   return out;
 }
 
-async function errorText(res: Response): Promise<string> {
-  let body = '';
-  try {
-    body = await res.text();
-  } catch {}
-  return `HTTP ${res.status} ${res.statusText}${body ? `: ${body.slice(0, 500)}` : ''}`;
-}
-
 export class OllamaProvider {
   readonly id = 'ollama';
+  private limits: Required<ProviderLimits>;
 
   constructor(
     private baseUrl: string,
     private model: string,
     private temperature: number,
-    private thinking: boolean
-  ) {}
+    private thinking: boolean,
+    limits?: ProviderLimits
+  ) {
+    this.limits = resolveLimits(limits);
+  }
 
   async listModels(): Promise<string[]> {
+    const scope = createRequestScope(this.limits.listTimeoutMs);
     try {
-      const res = await fetch(`${this.baseUrl}/api/tags`);
-      if (!res.ok) throw new Error(await errorText(res));
-      const data = (await res.json()) as { models?: { name?: string }[] };
+      const res = await fetch(`${this.baseUrl}/api/tags`, { signal: scope.signal });
+      if (!res.ok) throw new Error(await formatErrorText(res, this.limits.maxErrorBytes));
+      const raw = await readBoundedText(res, this.limits.maxResponseBytes);
+      const data = JSON.parse(raw) as { models?: { name?: string }[] };
       return (data.models ?? []).map((m) => m.name ?? '').filter(Boolean);
     } catch (e) {
       throw new Error(`Cannot reach Ollama at ${this.baseUrl} — is it running? (${e instanceof Error ? e.message : e})`);
+    } finally {
+      scope.cleanup();
     }
   }
 
@@ -72,29 +81,35 @@ export class OllamaProvider {
     }
     if (this.thinking) body.think = true;
 
-    const res = await fetch(`${this.baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal,
-    });
-    if (!res.ok) throw new Error(`Ollama ${await errorText(res)}`);
+    const scope = createRequestScope(this.limits.chatTimeoutMs, signal);
+    try {
+      const res = await fetch(`${this.baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: scope.signal,
+      });
+      if (!res.ok) throw new Error(`Ollama ${await formatErrorText(res, this.limits.maxErrorBytes)}`);
 
-    const data = (await res.json()) as { message?: OllamaMessage };
-    const msg: OllamaMessage = data.message ?? { role: 'assistant', content: '' };
-    const toolCalls: ToolCallRequest[] = (msg.tool_calls ?? []).map((tc, i) => ({
-      id: `ollama_${Date.now()}_${i}`,
-      name: tc.function?.name ?? '',
-      arguments:
-        typeof tc.function?.arguments === 'string'
-          ? safeJsonParse(tc.function.arguments)
-          : ((tc.function?.arguments as Record<string, unknown>) ?? {}),
-    }));
+      const raw = await readBoundedText(res, this.limits.maxResponseBytes);
+      const data = JSON.parse(raw) as { message?: OllamaMessage };
+      const msg: OllamaMessage = data.message ?? { role: 'assistant', content: '' };
+      const toolCalls: ToolCallRequest[] = (msg.tool_calls ?? []).map((tc, i) => ({
+        id: `ollama_${Date.now()}_${i}`,
+        name: tc.function?.name ?? '',
+        arguments:
+          typeof tc.function?.arguments === 'string'
+            ? safeJsonParse(tc.function.arguments)
+            : ((tc.function?.arguments as Record<string, unknown>) ?? {}),
+      }));
 
-    return {
-      content: msg.content ?? '',
-      reasoning: (msg.thinking || undefined) as string | undefined,
-      toolCalls: toolCalls.filter((tc) => tc.name),
-    };
+      return {
+        content: msg.content ?? '',
+        reasoning: (msg.thinking || undefined) as string | undefined,
+        toolCalls: toolCalls.filter((tc) => tc.name),
+      };
+    } finally {
+      scope.cleanup();
+    }
   }
 }

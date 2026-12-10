@@ -1,4 +1,12 @@
 import { ChatMessage, ModelResponse, ToolDefinition, ToolCallRequest } from '../../shared/protocol';
+import {
+  ProviderLimits,
+  createRequestScope,
+  formatErrorText,
+  readBoundedPrefix,
+  readBoundedText,
+  resolveLimits,
+} from './http';
 import { safeJsonParse } from './ollama';
 
 type Part =
@@ -38,25 +46,21 @@ function toOpenAI(m: ChatMessage): OpenAIMessage {
   return { role: m.role, content: m.content ?? '' };
 }
 
-async function errorText(res: Response): Promise<string> {
-  let body = '';
-  try {
-    body = await res.text();
-  } catch {}
-  return `HTTP ${res.status} ${res.statusText}${body ? `: ${body.slice(0, 500)}` : ''}`;
-}
-
 export class OpenAICompatProvider {
   readonly id = 'openai';
   private toolsBroken = false;
+  private limits: Required<ProviderLimits>;
 
   constructor(
     private baseUrl: string,
     private apiKey: string,
     private model: string,
     private temperature: number,
-    private thinking: boolean
-  ) {}
+    private thinking: boolean,
+    limits?: ProviderLimits
+  ) {
+    this.limits = resolveLimits(limits);
+  }
 
   private headers(): Record<string, string> {
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -65,13 +69,20 @@ export class OpenAICompatProvider {
   }
 
   async listModels(): Promise<string[]> {
+    const scope = createRequestScope(this.limits.listTimeoutMs);
     try {
-      const res = await fetch(`${this.baseUrl}/models`, { headers: this.headers() });
-      if (!res.ok) return [];
-      const data = (await res.json()) as { data?: { id?: string }[] };
+      const res = await fetch(`${this.baseUrl}/models`, { headers: this.headers(), signal: scope.signal });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        return [];
+      }
+      const raw = await readBoundedText(res, this.limits.maxResponseBytes);
+      const data = JSON.parse(raw) as { data?: { id?: string }[] };
       return (data.data ?? []).map((m) => m.id ?? '').filter(Boolean);
     } catch {
       return [];
+    } finally {
+      scope.cleanup();
     }
   }
 
@@ -90,43 +101,51 @@ export class OpenAICompatProvider {
       body.tool_choice = 'auto';
     }
 
-    let res = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: this.headers(),
-      body: JSON.stringify(body),
-      signal,
-    });
+    const scope = createRequestScope(this.limits.chatTimeoutMs, signal);
+    try {
+      let res = await fetch(`${this.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(body),
+        signal: scope.signal,
+      });
 
-    if (!res.ok && useTools) {
-      const text = await res.text().catch(() => '');
-      if (/tool/i.test(text)) {
-        this.toolsBroken = true;
-        delete body.tools;
-        delete body.tool_choice;
-        res = await fetch(`${this.baseUrl}/chat/completions`, {
-          method: 'POST',
-          headers: this.headers(),
-          body: JSON.stringify(body),
-          signal,
-        });
+      if (!res.ok) {
+        const errBody = await readBoundedPrefix(res, this.limits.maxErrorBytes);
+        if (useTools && /tool/i.test(errBody)) {
+          this.toolsBroken = true;
+          delete body.tools;
+          delete body.tool_choice;
+          res = await fetch(`${this.baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: this.headers(),
+            body: JSON.stringify(body),
+            signal: scope.signal,
+          });
+          if (!res.ok) throw new Error(`LLM ${await formatErrorText(res, this.limits.maxErrorBytes)}`);
+        } else {
+          throw new Error(`LLM HTTP ${res.status} ${res.statusText}${errBody ? `: ${errBody.slice(0, 500)}` : ''}`);
+        }
       }
-    }
-    if (!res.ok) throw new Error(`LLM ${await errorText(res)}`);
 
-    const data = (await res.json()) as {
-      choices?: { message?: OpenAIMessage & { reasoning?: string } }[];
-    };
-    const msg = data.choices?.[0]?.message;
-    if (!msg) throw new Error('LLM returned no message');
-    const toolCalls: ToolCallRequest[] = (msg.tool_calls ?? []).map((tc) => ({
-      id: tc.id || `openai_${Date.now()}`,
-      name: tc.function.name,
-      arguments: safeJsonParse(tc.function.arguments || '{}'),
-    }));
-    return {
-      content: typeof msg.content === 'string' ? msg.content : '',
-      reasoning: msg.reasoning_content || msg.reasoning || undefined,
-      toolCalls,
-    };
+      const raw = await readBoundedText(res, this.limits.maxResponseBytes);
+      const data = JSON.parse(raw) as {
+        choices?: { message?: OpenAIMessage & { reasoning?: string } }[];
+      };
+      const msg = data.choices?.[0]?.message;
+      if (!msg) throw new Error('LLM returned no message');
+      const toolCalls: ToolCallRequest[] = (msg.tool_calls ?? []).map((tc) => ({
+        id: tc.id || `openai_${Date.now()}`,
+        name: tc.function.name,
+        arguments: safeJsonParse(tc.function.arguments || '{}'),
+      }));
+      return {
+        content: typeof msg.content === 'string' ? msg.content : '',
+        reasoning: msg.reasoning_content || msg.reasoning || undefined,
+        toolCalls,
+      };
+    } finally {
+      scope.cleanup();
+    }
   }
 }
