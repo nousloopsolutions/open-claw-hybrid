@@ -2,6 +2,13 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import * as path from 'path';
 import { AgentEvent, Ch, Settings } from '../shared/protocol';
 import { AgentRunner } from './agent/runner';
+import {
+  validateApprovalId,
+  validateBoolean,
+  validateChatText,
+  validateSessionId,
+  validateSettingsPatch,
+} from './ipcValidation';
 import { createProvider } from './providers';
 import { SessionStore } from './sessions';
 import { loadSettings, saveSettings } from './store';
@@ -16,6 +23,7 @@ function emit(ev: AgentEvent): void {
 }
 
 function runnerFor(sessionId: string): AgentRunner {
+  validateSessionId(sessionId);
   let runner = runners.get(sessionId);
   if (!runner) {
     runner = new AgentRunner({
@@ -39,7 +47,8 @@ function registerIpc(): void {
   ipcMain.handle(Ch.SettingsGet, () => settings);
 
   ipcMain.handle(Ch.SettingsSet, async (_e, s: Partial<Settings>) => {
-    settings = { ...settings, ...s };
+    const patch = validateSettingsPatch(s);
+    settings = { ...settings, ...patch };
     await saveSettings(settings);
     return settings;
   });
@@ -54,31 +63,34 @@ function registerIpc(): void {
 
   ipcMain.handle(Ch.SessionsNew, () => store.create());
   ipcMain.handle(Ch.SessionsList, () => store.list());
-  ipcMain.handle(Ch.SessionsLoad, (_e, id: string) => store.load(id));
+  ipcMain.handle(Ch.SessionsLoad, (_e, id: string) => store.load(validateSessionId(id)));
 
   ipcMain.handle(Ch.ChatSend, async (_e, sessionId: string, text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) throw new Error('Empty message');
-    const runner = runnerFor(sessionId);
-    if (runner.isRunning) throw new Error('Agent is already running in this session');
-    const meta = await store.load(sessionId);
+    const validSessionId = validateSessionId(sessionId);
+    const trimmed = validateChatText(text);
+    if (runners.get(validSessionId)?.isRunning) throw new Error('Agent is already running in this session');
+    const meta = await store.load(validSessionId);
     if (!meta) throw new Error('Session not found');
+    const runner = runnerFor(validSessionId);
+    if (runner.isRunning) throw new Error('Agent is already running in this session');
     const title = !meta.meta.title || meta.meta.title === 'New session' ? trimmed.slice(0, 48) : undefined;
-    await persistRunner(sessionId, title);
+    await persistRunner(validSessionId, title);
     void runner
       .turn(trimmed)
-      .then(() => persistRunner(sessionId))
-      .catch(() => persistRunner(sessionId));
+      .then(() => persistRunner(validSessionId))
+      .catch(() => persistRunner(validSessionId));
   });
 
   ipcMain.handle(Ch.AgentStop, (_e, sessionId: string) => {
-    runners.get(sessionId)?.stop();
+    runners.get(validateSessionId(sessionId))?.stop();
   });
 
   ipcMain.handle(Ch.ApprovalResolve, (_e, id: string, approved: boolean) => {
+    const validId = validateApprovalId(id);
+    const validApproved = validateBoolean(approved, 'approval decision');
     for (const runner of runners.values()) {
-      if (runner.hasApproval(id)) {
-        runner.resolveApproval(id, approved);
+      if (runner.hasApproval(validId)) {
+        runner.resolveApproval(validId, validApproved);
         break;
       }
     }
