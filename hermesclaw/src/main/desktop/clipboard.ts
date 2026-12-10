@@ -8,7 +8,14 @@ function shQuote(text: string): string {
   return `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
-export async function clipboardRead(): Promise<string> {
+export interface ClipboardReadOptions {
+  approved?: boolean;
+}
+
+export async function clipboardRead(opts: ClipboardReadOptions = {}): Promise<string> {
+  if (opts.approved !== true) {
+    throw new Error('Access denied: clipboard read requires explicit approval');
+  }
   if (isWindows()) {
     const r = await runCommand('Get-Clipboard -Raw', { timeoutMs: 10000 });
     if (r.code !== 0) throw new Error(r.stderr || 'clipboard read failed');

@@ -9,6 +9,9 @@ import { closeWindow, focusWindow, listWindows } from './windows';
 
 export interface ToolContext {
   screenshotDir: string;
+  workspaceRoot?: string;
+  allowOutsideWorkspace?: boolean;
+  allowClipboardRead?: boolean;
 }
 
 type Handler = (args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolResult>;
@@ -184,7 +187,7 @@ const defs: ToolDefinition[] = [
     name: 'clipboard_read',
     description: 'Read current clipboard text content.',
     parameters: { type: 'object', properties: {} },
-    danger: 'safe',
+    danger: 'actuating',
   },
   {
     name: 'clipboard_write',
@@ -231,9 +234,13 @@ const handlers: Record<string, Handler> = {
       return fail(e);
     }
   },
-  async read_file(args) {
+  async read_file(args, ctx) {
     try {
-      return ok(await readFileExcerpt(str(args.path), num(args.max_bytes) ?? 60000));
+      const opts = {
+        workspaceRoot: ctx.workspaceRoot ?? process.cwd(),
+        allowOutsideWorkspace: ctx.allowOutsideWorkspace,
+      };
+      return ok(await readFileExcerpt(str(args.path), num(args.max_bytes) ?? 60000, opts));
     } catch (e) {
       return fail(e);
     }
@@ -245,18 +252,26 @@ const handlers: Record<string, Handler> = {
       return fail(e);
     }
   },
-  async list_dir(args) {
+  async list_dir(args, ctx) {
     try {
-      const entries = await listDir(str(args.path) || '.');
+      const opts = {
+        workspaceRoot: ctx.workspaceRoot ?? process.cwd(),
+        allowOutsideWorkspace: ctx.allowOutsideWorkspace,
+      };
+      const entries = await listDir(str(args.path) || '.', 500, opts);
       const lines = entries.map((e) => `${e.type === 'dir' ? 'DIR ' : 'FILE'} ${e.name}${e.type === 'file' ? ` (${e.size}b)` : ''}`);
       return ok(lines.join('\n') || '[empty]');
     } catch (e) {
       return fail(e);
     }
   },
-  async search_files(args) {
+  async search_files(args, ctx) {
     try {
-      const results = await searchFiles(str(args.path) || '.', str(args.query));
+      const opts = {
+        workspaceRoot: ctx.workspaceRoot ?? process.cwd(),
+        allowOutsideWorkspace: ctx.allowOutsideWorkspace,
+      };
+      const results = await searchFiles(str(args.path) || '.', str(args.query), 200, opts);
       return ok(results.length ? results.join('\n') : 'No matches');
     } catch (e) {
       return fail(e);
@@ -344,9 +359,12 @@ const handlers: Record<string, Handler> = {
       return fail(e);
     }
   },
-  async clipboard_read() {
+  async clipboard_read(_args, ctx) {
     try {
-      const text = await clipboardRead();
+      if (ctx.allowClipboardRead !== true) {
+        return fail('Clipboard read requires explicit user approval');
+      }
+      const text = await clipboardRead({ approved: true });
       return ok(text || '[clipboard empty]');
     } catch (e) {
       return fail(e);
