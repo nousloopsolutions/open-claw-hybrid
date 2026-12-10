@@ -1,10 +1,18 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import * as path from 'path';
 import { AgentEvent, Ch, Settings } from '../shared/protocol';
 import { AgentRunner } from './agent/runner';
 import { createProvider } from './providers';
 import { SessionStore } from './sessions';
 import { loadSettings, saveSettings } from './store';
+import {
+  buildWebPreferences,
+  createWillNavigateHandler,
+  getAppEntryUrl,
+  guardIpcHandle,
+  guardIpcOn,
+  handleWindowOpen,
+} from './windowSecurity';
 
 let win: BrowserWindow | null = null;
 let settings: Settings;
@@ -35,16 +43,38 @@ async function persistRunner(sessionId: string, title?: string): Promise<void> {
   await store.saveMessages(sessionId, runner.history, title).catch(() => {});
 }
 
-function registerIpc(): void {
-  ipcMain.handle(Ch.SettingsGet, () => settings);
+function getRendererEntryPath(): string {
+  return path.join(app.getAppPath(), 'src/renderer/index.html');
+}
 
-  ipcMain.handle(Ch.SettingsSet, async (_e, s: Partial<Settings>) => {
+function getExpectedWebContents() {
+  return win && !win.isDestroyed() ? win.webContents : null;
+}
+
+function registerIpc(): void {
+  const appEntryUrl = getAppEntryUrl(getRendererEntryPath());
+  function handleTrusted<TArgs extends unknown[], TResult>(
+    channel: string,
+    handler: (event: IpcMainInvokeEvent, ...args: TArgs) => TResult | Promise<TResult>
+  ): void {
+    ipcMain.handle(channel, guardIpcHandle(handler, appEntryUrl, getExpectedWebContents));
+  }
+  function onTrusted<TArgs extends unknown[]>(
+    channel: string,
+    handler: (event: IpcMainEvent, ...args: TArgs) => void
+  ): void {
+    ipcMain.on(channel, guardIpcOn(handler, appEntryUrl, getExpectedWebContents));
+  }
+
+  handleTrusted(Ch.SettingsGet, () => settings);
+
+  handleTrusted(Ch.SettingsSet, async (_e, s: Partial<Settings>) => {
     settings = { ...settings, ...s };
     await saveSettings(settings);
     return settings;
   });
 
-  ipcMain.handle(Ch.ListModels, async () => {
+  handleTrusted(Ch.ListModels, async () => {
     try {
       return await createProvider(settings).listModels();
     } catch (e) {
@@ -52,11 +82,11 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle(Ch.SessionsNew, () => store.create());
-  ipcMain.handle(Ch.SessionsList, () => store.list());
-  ipcMain.handle(Ch.SessionsLoad, (_e, id: string) => store.load(id));
+  handleTrusted(Ch.SessionsNew, () => store.create());
+  handleTrusted(Ch.SessionsList, () => store.list());
+  handleTrusted(Ch.SessionsLoad, (_e, id: string) => store.load(id));
 
-  ipcMain.handle(Ch.ChatSend, async (_e, sessionId: string, text: string) => {
+  handleTrusted(Ch.ChatSend, async (_e, sessionId: string, text: string) => {
     const trimmed = text.trim();
     if (!trimmed) throw new Error('Empty message');
     const runner = runnerFor(sessionId);
@@ -71,11 +101,11 @@ function registerIpc(): void {
       .catch(() => persistRunner(sessionId));
   });
 
-  ipcMain.handle(Ch.AgentStop, (_e, sessionId: string) => {
+  handleTrusted(Ch.AgentStop, (_e, sessionId: string) => {
     runners.get(sessionId)?.stop();
   });
 
-  ipcMain.handle(Ch.ApprovalResolve, (_e, id: string, approved: boolean) => {
+  handleTrusted(Ch.ApprovalResolve, (_e, id: string, approved: boolean) => {
     for (const runner of runners.values()) {
       if (runner.hasApproval(id)) {
         runner.resolveApproval(id, approved);
@@ -84,15 +114,17 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.on(Ch.WinMinimize, () => win?.minimize());
-  ipcMain.on(Ch.WinMaximize, () => {
+  onTrusted(Ch.WinMinimize, () => win?.minimize());
+  onTrusted(Ch.WinMaximize, () => {
     if (win?.isMaximized()) win.unmaximize();
     else win?.maximize();
   });
-  ipcMain.on(Ch.WinClose, () => win?.close());
+  onTrusted(Ch.WinClose, () => win?.close());
 }
 
 function createWindow(): void {
+  const entryPath = getRendererEntryPath();
+  const willNavigate = createWillNavigateHandler(getAppEntryUrl(entryPath));
   win = new BrowserWindow({
     width: 1500,
     height: 940,
@@ -103,14 +135,13 @@ function createWindow(): void {
     frame: false,
     show: false,
     icon: path.join(app.getAppPath(), 'build', 'icon.ico'),
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
+    webPreferences: buildWebPreferences(path.join(__dirname, 'preload.js')),
   });
+  win.webContents.setWindowOpenHandler(handleWindowOpen);
+  win.webContents.on('will-navigate', willNavigate);
+  win.webContents.on('will-redirect', willNavigate);
   win.once('ready-to-show', () => win?.show());
-  void win.loadFile(path.join(app.getAppPath(), 'src/renderer/index.html'));
+  void win.loadFile(entryPath);
   win.on('maximize', () => win?.webContents.send(Ch.WinStateEvent, true));
   win.on('unmaximize', () => win?.webContents.send(Ch.WinStateEvent, false));
   win.on('closed', () => {
