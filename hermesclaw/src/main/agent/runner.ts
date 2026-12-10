@@ -3,6 +3,7 @@ import {
   AgentEvent,
   ApprovalMode,
   ChatMessage,
+  DangerLevel,
   ModelResponse,
   PendingApproval,
   Settings,
@@ -11,16 +12,23 @@ import {
   ToolResult,
 } from '../../shared/protocol';
 import { createProvider } from '../providers';
+import { inspectWorkspacePath } from '../desktop/files';
 import { getToolDef, getToolDefs, runTool } from '../desktop/tools';
 import { buildSystemPrompt } from './prompts';
 
 const APPROVAL_TIMEOUT_MS = 300000;
+const FILE_READ_TOOLS = new Set(['read_file', 'list_dir', 'search_files']);
+
+function argStr(v: unknown): string {
+  return typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v);
+}
 
 export interface RunnerDeps {
   sessionId: string;
   getSettings(): Settings;
   emit(ev: AgentEvent): void;
   screenshotDir: string;
+  workspaceRoot?: string;
 }
 
 export class AgentRunner {
@@ -172,34 +180,75 @@ export class AgentRunner {
       return { ok: false, output: `ERROR: unknown tool '${call.name}'` };
     }
 
-    this.emit({ type: 'tool-call', sessionId: this.deps.sessionId, call, danger: def.danger });
+    const workspaceRoot = this.deps.workspaceRoot ?? process.cwd();
+    let effectiveDanger: DangerLevel = def.danger;
+    let allowOutsideWorkspace = false;
+    let allowClipboardRead = false;
+    let approvalDetails: Record<string, unknown> | undefined;
 
-    if (def.danger === 'actuating') {
+    if (FILE_READ_TOOLS.has(call.name)) {
+      const rawPath = call.name === 'read_file' ? argStr(call.arguments?.path) : (argStr(call.arguments?.path) || '.');
+      try {
+        const pathInfo = await inspectWorkspacePath(rawPath, workspaceRoot);
+        if (!pathInfo.withinWorkspace) {
+          effectiveDanger = 'actuating';
+          approvalDetails = {
+            reason: pathInfo.hasDotDot
+              ? "Path traversal ('..') escapes workspace"
+              : 'Path is outside workspace root',
+            workspaceRoot: pathInfo.workspaceRoot,
+            resolvedPath: pathInfo.resolvedPath,
+          };
+        }
+      } catch (err) {
+        this.emit({ type: 'tool-call', sessionId: this.deps.sessionId, call, danger: 'safe' });
+        return { ok: false, output: `ERROR: ${err instanceof Error ? err.message : String(err)}` };
+      }
+    } else if (call.name === 'clipboard_read') {
+      effectiveDanger = 'actuating';
+      approvalDetails = { reason: 'Clipboard read accesses data outside the workspace' };
+    }
+
+    this.emit({ type: 'tool-call', sessionId: this.deps.sessionId, call, danger: effectiveDanger });
+
+    if (effectiveDanger === 'actuating') {
       if (approvalMode === 'readonly') {
+        const detail = FILE_READ_TOOLS.has(call.name)
+          ? 'Outside-workspace file reads are not allowed; ask the user to switch modes if this action is required.'
+          : call.name === 'clipboard_read'
+            ? 'Clipboard reads are not allowed; ask the user to switch modes if this action is required.'
+            : 'Only read-only actions are allowed; ask the user to switch modes if this action is required.';
         return {
           ok: false,
-          output:
-            "ERROR: denied by readonly autonomy mode. Only read-only actions are allowed; ask the user to switch modes if this action is required.",
+          output: `ERROR: denied by readonly autonomy mode. ${detail}`,
         };
       }
       if (approvalMode === 'confirm') {
-        const approved = await this.requestApproval(call);
+        const approved = await this.requestApproval(call, approvalDetails);
         if (!approved) return { ok: false, output: 'ERROR: user denied this action. Do not retry silently.' };
       }
+      if (FILE_READ_TOOLS.has(call.name)) allowOutsideWorkspace = true;
+      if (call.name === 'clipboard_read') allowClipboardRead = true;
     }
 
     try {
-      return await runTool(call.name, call.arguments ?? {}, { screenshotDir: this.deps.screenshotDir });
+      return await runTool(call.name, call.arguments ?? {}, {
+        screenshotDir: this.deps.screenshotDir,
+        workspaceRoot,
+        allowOutsideWorkspace,
+        allowClipboardRead,
+      });
     } catch (err) {
       return { ok: false, output: `ERROR: ${err instanceof Error ? err.message : String(err)}` };
     }
   }
 
-  private requestApproval(call: ToolCallRequest): Promise<boolean> {
+  private requestApproval(call: ToolCallRequest, details?: Record<string, unknown>): Promise<boolean> {
     const id = randomUUID();
     let preview = '';
     try {
-      preview = JSON.stringify(call.arguments ?? {}, null, 2).slice(0, 2000);
+      const payload = details ? { _approval: details, ...(call.arguments ?? {}) } : (call.arguments ?? {});
+      preview = JSON.stringify(payload, null, 2).slice(0, 2000);
     } catch {
       preview = String(call.arguments);
     }
