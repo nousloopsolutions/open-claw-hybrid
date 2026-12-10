@@ -61,6 +61,75 @@ const MODIFIERS: Record<string, string> = {
   shift: '+',
 };
 
+// Exact-case canonical X11 keysyms for Linux xdotool (checked on !isWindows() only)
+const LINUX_XDOTOOL_EXACT_KEYS = new Map<string, string>([
+  ['Return', 'Return'],
+  ['Escape', 'Escape'],
+  ['BackSpace', 'BackSpace'],
+  ['Tab', 'Tab'],
+  ['Delete', 'Delete'],
+  ['Insert', 'Insert'],
+  ['Home', 'Home'],
+  ['End', 'End'],
+  ['Up', 'Up'],
+  ['Down', 'Down'],
+  ['Left', 'Left'],
+  ['Right', 'Right'],
+  ['Page_Up', 'Page_Up'],
+  ['Page_Down', 'Page_Down'],
+  ['Prior', 'Prior'],
+  ['Next', 'Next'],
+  ['Super_L', 'Super_L'],
+  ['Super_R', 'Super_R'],
+  ['Meta_L', 'Meta_L'],
+  ['Meta_R', 'Meta_R'],
+  ['Caps_Lock', 'Caps_Lock'],
+  ['Num_Lock', 'Num_Lock'],
+  ['Scroll_Lock', 'Scroll_Lock'],
+  ['Print', 'Print'],
+  ['Pause', 'Pause'],
+  ['Menu', 'Menu'],
+  ['KP_Enter', 'KP_Enter'],
+]);
+
+// Case-insensitive Linux xdotool keysym aliases mapped to canonical X11 keysyms
+const LINUX_XDOTOOL_KEY_ALIASES = new Map<string, string>([
+  ['super', 'Super_L'],
+  ['super_l', 'Super_L'],
+  ['super_r', 'Super_R'],
+  ['meta_l', 'Meta_L'],
+  ['meta_r', 'Meta_R'],
+  ['page_up', 'Page_Up'],
+  ['page_down', 'Page_Down'],
+  ['prior', 'Prior'],
+  ['next', 'Next'],
+  ['caps_lock', 'Caps_Lock'],
+  ['capslock', 'Caps_Lock'],
+  ['num_lock', 'Num_Lock'],
+  ['numlock', 'Num_Lock'],
+  ['scroll_lock', 'Scroll_Lock'],
+  ['scrolllock', 'Scroll_Lock'],
+  ['print', 'Print'],
+  ['print_screen', 'Print'],
+  ['printscreen', 'Print'],
+  ['pause', 'Pause'],
+  ['menu', 'Menu'],
+  ['kp_enter', 'KP_Enter'],
+  ['minus', 'minus'],
+  ['plus', 'plus'],
+  ['equal', 'equal'],
+  ['comma', 'comma'],
+  ['period', 'period'],
+  ['slash', 'slash'],
+  ['backslash', 'backslash'],
+  ['semicolon', 'semicolon'],
+  ['apostrophe', 'apostrophe'],
+  ['grave', 'grave'],
+  ['bracketleft', 'bracketleft'],
+  ['bracketright', 'bracketright'],
+  ['underscore', 'underscore'],
+]);
+
 function normalizeNonModifierKey(key: string): { normalized: string; sendKey: string } {
   if (typeof key !== 'string' || !/^[\x21-\x7e]+$/.test(key)) {
     throw new Error(`Invalid key: ${JSON.stringify(key)}`);
@@ -68,6 +137,9 @@ function normalizeNonModifierKey(key: string): { normalized: string; sendKey: st
   const k = key.toLowerCase();
   if (Object.prototype.hasOwnProperty.call(MODIFIERS, k)) {
     throw new Error(`Invalid key "${key}": modifiers must be passed to hotkey()`);
+  }
+  if (!isWindows() && LINUX_XDOTOOL_EXACT_KEYS.has(key)) {
+    return { normalized: LINUX_XDOTOOL_EXACT_KEYS.get(key)!, sendKey: '' };
   }
   if (/^f([1-9]|1[0-2])$/.test(k)) {
     return { normalized: k, sendKey: `{${k.toUpperCase()}}` };
@@ -78,8 +150,12 @@ function normalizeNonModifierKey(key: string): { normalized: string; sendKey: st
   if (/^[a-z0-9]$/.test(k)) {
     return { normalized: k, sendKey: k };
   }
+  if (!isWindows() && LINUX_XDOTOOL_KEY_ALIASES.has(k)) {
+    return { normalized: LINUX_XDOTOOL_KEY_ALIASES.get(k)!, sendKey: '' };
+  }
+  const extra = !isWindows() ? ', or an allowlisted Linux xdotool keysym' : '';
   throw new Error(
-    `Invalid key "${key}": allowed keys are ${Object.keys(KEY_TOKENS).join(', ')}, f1-f12, or a single alphanumeric character`
+    `Invalid key "${key}": allowed keys are ${Object.keys(KEY_TOKENS).join(', ')}, f1-f12, a single alphanumeric character${extra}`
   );
 }
 
@@ -132,6 +208,9 @@ async function sendKeysRaw(tokens: string): Promise<void> {
 }
 
 async function xdotoolKey(combo: string): Promise<void> {
+  if (!/^[A-Za-z0-9_]+(\+[A-Za-z0-9_]+)*$/.test(combo)) {
+    throw new Error(`Invalid xdotool key combo: ${JSON.stringify(combo)}`);
+  }
   if (!(await xdotoolAvailable())) throw new Error('xdotool not installed');
   const r = await runCommandArgs('xdotool', ['key', combo], { timeoutMs: 10000 });
   if (r.code !== 0) throw new Error(r.stderr);
