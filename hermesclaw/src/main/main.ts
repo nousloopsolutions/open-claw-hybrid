@@ -3,7 +3,7 @@ import * as path from 'path';
 import { AgentEvent, Ch, Settings } from '../shared/protocol';
 import { AgentRunner } from './agent/runner';
 import { createProvider } from './providers';
-import { SessionStore } from './sessions';
+import { isValidSessionId, SessionStore } from './sessions';
 import { loadSettings, saveSettings } from './store';
 
 let win: BrowserWindow | null = null;
@@ -16,6 +16,7 @@ function emit(ev: AgentEvent): void {
 }
 
 function runnerFor(sessionId: string): AgentRunner {
+  if (!isValidSessionId(sessionId)) throw new Error('Invalid session id');
   let runner = runners.get(sessionId);
   if (!runner) {
     runner = new AgentRunner({
@@ -57,12 +58,14 @@ function registerIpc(): void {
   ipcMain.handle(Ch.SessionsLoad, (_e, id: string) => store.load(id));
 
   ipcMain.handle(Ch.ChatSend, async (_e, sessionId: string, text: string) => {
-    const trimmed = text.trim();
+    const trimmed = typeof text === 'string' ? text.trim() : '';
     if (!trimmed) throw new Error('Empty message');
-    const runner = runnerFor(sessionId);
-    if (runner.isRunning) throw new Error('Agent is already running in this session');
+    if (!isValidSessionId(sessionId)) throw new Error('Invalid session id');
+    if (runners.get(sessionId)?.isRunning) throw new Error('Agent is already running in this session');
     const meta = await store.load(sessionId);
     if (!meta) throw new Error('Session not found');
+    const runner = runnerFor(sessionId);
+    if (runner.isRunning) throw new Error('Agent is already running in this session');
     const title = !meta.meta.title || meta.meta.title === 'New session' ? trimmed.slice(0, 48) : undefined;
     await persistRunner(sessionId, title);
     void runner
@@ -72,6 +75,7 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(Ch.AgentStop, (_e, sessionId: string) => {
+    if (!isValidSessionId(sessionId)) return;
     runners.get(sessionId)?.stop();
   });
 
