@@ -1,9 +1,19 @@
 import { ChatMessage, ModelResponse, ToolDefinition, ToolCallRequest } from '../../shared/protocol';
+import {
+  ProviderLimits,
+  createRequestScope,
+  fetchWithTransientRetry,
+  formatErrorText,
+  isPlainObject,
+  parseJsonObject,
+  readBoundedText,
+  resolveLimits,
+} from './http';
 
 export function safeJsonParse(text: string): Record<string, unknown> {
   try {
     const v = JSON.parse(text);
-    return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
+    return isPlainObject(v) ? v : {};
   } catch {
     return {};
   }
@@ -28,32 +38,45 @@ function toOllama(m: ChatMessage): OllamaMessage {
   return out;
 }
 
-async function errorText(res: Response): Promise<string> {
-  let body = '';
-  try {
-    body = await res.text();
-  } catch {}
-  return `HTTP ${res.status} ${res.statusText}${body ? `: ${body.slice(0, 500)}` : ''}`;
-}
-
 export class OllamaProvider {
   readonly id = 'ollama';
+  private limits: Required<ProviderLimits>;
 
   constructor(
     private baseUrl: string,
     private model: string,
     private temperature: number,
-    private thinking: boolean
-  ) {}
+    private thinking: boolean,
+    limits?: ProviderLimits
+  ) {
+    this.limits = resolveLimits(limits);
+  }
 
   async listModels(): Promise<string[]> {
+    const scope = createRequestScope(this.limits.listTimeoutMs);
     try {
-      const res = await fetch(`${this.baseUrl}/api/tags`);
-      if (!res.ok) throw new Error(await errorText(res));
-      const data = (await res.json()) as { models?: { name?: string }[] };
-      return (data.models ?? []).map((m) => m.name ?? '').filter(Boolean);
+      const res = await fetchWithTransientRetry(
+        `${this.baseUrl}/api/tags`,
+        () => ({}),
+        scope,
+        this.limits
+      );
+      if (!res.ok) throw new Error(await formatErrorText(res, this.limits.maxErrorBytes, scope.signal));
+      const raw = await readBoundedText(res, this.limits.maxResponseBytes, scope.signal);
+      const data = parseJsonObject(raw, 'Ollama /api/tags');
+      if (typeof data.error === 'string' && data.error) {
+        throw new Error(data.error);
+      }
+      if (data.models !== undefined && !Array.isArray(data.models)) {
+        throw new Error('Ollama /api/tags returned invalid models field');
+      }
+      return (Array.isArray(data.models) ? data.models : [])
+        .map((m) => (isPlainObject(m) && typeof m.name === 'string' ? m.name : ''))
+        .filter(Boolean);
     } catch (e) {
       throw new Error(`Cannot reach Ollama at ${this.baseUrl} — is it running? (${e instanceof Error ? e.message : e})`);
+    } finally {
+      scope.cleanup();
     }
   }
 
@@ -72,29 +95,58 @@ export class OllamaProvider {
     }
     if (this.thinking) body.think = true;
 
-    const res = await fetch(`${this.baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal,
-    });
-    if (!res.ok) throw new Error(`Ollama ${await errorText(res)}`);
+    const scope = createRequestScope(this.limits.chatTimeoutMs, signal);
+    const payload = JSON.stringify(body);
+    try {
+      const res = await fetchWithTransientRetry(
+        `${this.baseUrl}/api/chat`,
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+        }),
+        scope,
+        this.limits
+      );
+      if (!res.ok) throw new Error(`Ollama ${await formatErrorText(res, this.limits.maxErrorBytes, scope.signal)}`);
 
-    const data = (await res.json()) as { message?: OllamaMessage };
-    const msg: OllamaMessage = data.message ?? { role: 'assistant', content: '' };
-    const toolCalls: ToolCallRequest[] = (msg.tool_calls ?? []).map((tc, i) => ({
-      id: `ollama_${Date.now()}_${i}`,
-      name: tc.function?.name ?? '',
-      arguments:
-        typeof tc.function?.arguments === 'string'
-          ? safeJsonParse(tc.function.arguments)
-          : ((tc.function?.arguments as Record<string, unknown>) ?? {}),
-    }));
+      const raw = await readBoundedText(res, this.limits.maxResponseBytes, scope.signal);
+      const data = parseJsonObject(raw, 'Ollama');
+      if (typeof data.error === 'string' && data.error) {
+        throw new Error(`Ollama error: ${data.error}`);
+      }
+      if (!isPlainObject(data.message)) {
+        throw new Error('Ollama returned no message');
+      }
+      const msg = data.message;
+      const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+      const toolCalls: ToolCallRequest[] = [];
+      for (let i = 0; i < rawCalls.length; i++) {
+        const tc = rawCalls[i];
+        if (!isPlainObject(tc) || !isPlainObject(tc.function)) continue;
+        const name = typeof tc.function.name === 'string' ? tc.function.name : '';
+        if (!name) continue;
+        const rawArgs = tc.function.arguments;
+        const args =
+          typeof rawArgs === 'string'
+            ? safeJsonParse(rawArgs)
+            : isPlainObject(rawArgs)
+              ? rawArgs
+              : {};
+        toolCalls.push({
+          id: `ollama_${Date.now()}_${i}`,
+          name,
+          arguments: args,
+        });
+      }
 
-    return {
-      content: msg.content ?? '',
-      reasoning: (msg.thinking || undefined) as string | undefined,
-      toolCalls: toolCalls.filter((tc) => tc.name),
-    };
+      return {
+        content: typeof msg.content === 'string' ? msg.content : '',
+        reasoning: typeof msg.thinking === 'string' && msg.thinking ? msg.thinking : undefined,
+        toolCalls,
+      };
+    } finally {
+      scope.cleanup();
+    }
   }
 }
